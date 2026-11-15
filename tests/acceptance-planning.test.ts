@@ -14,6 +14,7 @@ import {
   PlanValidationError,
   parseVerificationPlan,
   scenarioPlanningPrompt,
+  validateBrowserStep,
   validateVerificationPlan,
 } from '../pi/extensions/epic/verification-plan.ts'
 import { createEpicServices } from '../pi/extensions/epic/services.ts'
@@ -209,6 +210,27 @@ test('planner contract includes valid full-plan, method, and browser action exam
       example.criteria,
       1
     )
+  const stepsLine = prompt
+    .split('\n')
+    .find((line) => line.startsWith('Browser step examples'))
+  assert.ok(stepsLine)
+  const steps = JSON.parse(
+    stepsLine.slice(stepsLine.indexOf(': ') + 2)
+  ) as { action: string }[]
+  steps.forEach((step, index) => validateBrowserStep(step, `examples[${index}]`))
+  const expectedActions = [
+    'click', 'press', 'text', 'visible', 'pointer', 'mouse_down', 'mouse_up',
+    'click_at', 'hold', 'resize', 'playwright', 'inspect', 'observe', 'fixture',
+    'key_down', 'key_up', 'wait', 'capture',
+  ]
+  assert.deepEqual(
+    [...new Set(steps.map((step) => step.action))].sort(),
+    expectedActions.sort()
+  )
+  assert.match(prompt, /omit steps by default/)
+  const browserMethod = methods.find((method) => method.method === 'agent_browser')
+  assert.ok(browserMethod)
+  assert.equal(Object.hasOwn(browserMethod, 'steps'), false)
   assert.match(prompt, /"action":"inspect","expression"/)
   assert.match(prompt, /ONE valid JSON object/)
 })
