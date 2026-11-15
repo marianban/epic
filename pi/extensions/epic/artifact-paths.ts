@@ -24,6 +24,27 @@ export function currentTaskArtifactPath(state: EpicDomainState): string {
   )
 }
 
+export function taskHandoffPath(
+  state: EpicDomainState,
+  taskIndex: number
+): string {
+  if (
+    !Number.isSafeInteger(taskIndex) ||
+    taskIndex < 0 ||
+    !state.tasks?.[taskIndex]
+  )
+    throw new Error(`Cannot resolve handoff for missing task at index ${taskIndex}.`)
+  return path.join(
+    state.repositoryRoot,
+    '.pi',
+    'epics',
+    'runs',
+    state.epicId,
+    'handoffs',
+    `task-${String(taskIndex + 1).padStart(3, '0')}.md`
+  )
+}
+
 export function implementationDiffArtifactPath(
   state: EpicDomainState,
   implementationAttempt: number,

@@ -70,6 +70,9 @@ import { validateReviewResult } from './review-validation.ts'
 import { runAgentActor } from './machines/actors.ts'
 import { finishAgentRun, startAgentRun } from './agent-activity.ts'
 import { resolveAgentProfile } from './agent-profiles.ts'
+import { currentManualReview } from './manual-review.ts'
+import { prepareTaskHandoff, withTaskHandoff } from './task-handoff.ts'
+import { taskContentFingerprint } from './task-fingerprint.ts'
 import { getTaskDiff, hashTaskDiff, summarizeDiff } from './diff.ts'
 import {
   assertCleanWorktree,
@@ -337,6 +340,7 @@ export function createEpicServices(
     invocationId: string,
     operation?: VerificationOperation
   ): Promise<AgentRunResult> => {
+    prompt = await withTaskHandoff(state, role, prompt)
     const profile = resolveAgentProfile(role, configuration)
     const timeoutMs = operation
       ? operation.remainingMs()
@@ -1167,12 +1171,64 @@ export function createEpicServices(
       const task = state.tasks?.[state.currentTaskIndex]
       if (!task || !state.taskBaselineSha)
         throw new Error('Cannot checkpoint without a current task baseline.')
-      const paths = await validateTaskDelta(
+      await validateTaskDelta(
         state.repositoryRoot,
         state.taskBaselineSha,
         state.approvedTaskHeadSha
       )
-      await assertAcceptedReport(state, clock)
+      const report = await assertAcceptedReport(state, clock)
+      const record = await new VerificationStore(
+        taskVerificationPath(state), clock
+      ).read()
+      if (record.report?.id !== report.id || record.report.identity !== report.identity)
+        throw new Error(
+          'Accepted report changed before handoff generation. Retry checkpointing.'
+        )
+      const applicationFingerprint = await taskContentFingerprint(
+        state.repositoryRoot, state.taskBaselineSha
+      )
+      const diff = await getTaskDiff(state.repositoryRoot, state.taskBaselineSha)
+      const handoff = await prepareTaskHandoff(
+        state,
+        {
+          plan: await readApprovedPlan(state),
+          taskArtifact: await fs.readFile(currentTaskArtifactPath(state), 'utf8'),
+          diff,
+          applicationFingerprint,
+          report,
+          manualReview: currentManualReview(record),
+          decisions: record.decisions.filter(decision =>
+            decision.identity === report.identity && decision.reportId === report.id),
+        },
+        prompt => runRole(
+          state, 'handoff-writer', prompt, 'cumulative project handoff', task.id
+        )
+      )
+      const paths = await validateTaskDelta(
+        state.repositoryRoot, state.taskBaselineSha, state.approvedTaskHeadSha
+      )
+      const latestFingerprint = await taskContentFingerprint(
+        state.repositoryRoot, state.taskBaselineSha
+      )
+      if (latestFingerprint !== applicationFingerprint) {
+        const changes = await inspectTaskChanges(state.repositoryRoot, state.taskBaselineSha)
+        throw new RecoverableRepositoryError(
+          'Application code changed during handoff generation. Revalidate the task before checkpointing.',
+          'adopt-and-revalidate',
+          state.taskBaselineSha,
+          changes.headSha,
+          changes.changes,
+          true
+        )
+      }
+      const accepted = await assertAcceptedReport(state, clock)
+      if (accepted.id !== report.id || accepted.identity !== report.identity)
+        throw new Error(
+          'Accepted report changed during handoff generation. Retry checkpointing.'
+        )
+      await appendEvent(state, getBoundary().stage, clock.now(), 'task_handoff_prepared', {
+        taskId: task.id, path: handoff.path, reused: handoff.reused,
+      })
       const checkpoint = await createCheckpoint(
         state.repositoryRoot,
         state,

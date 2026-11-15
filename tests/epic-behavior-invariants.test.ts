@@ -130,6 +130,7 @@ test('agent profiles merge defaults and partial overrides into a complete canoni
     'implementer',
     'verifier',
     'reviewer',
+    'handoff-writer',
     'plan-reviewer',
     'task-reviewer',
   ]

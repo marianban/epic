@@ -40,6 +40,7 @@ export type AgentRole =
   | 'task-planner'
   | 'plan-reviewer'
   | 'task-reviewer'
+  | 'handoff-writer'
   | 'implementer'
   | 'verification-planner'
   | 'verifier'

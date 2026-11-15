@@ -5,19 +5,22 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
-import { createActor } from 'xstate'
+import { createActor, toPromise, waitFor } from 'xstate'
 import { hashPlan } from '../pi/extensions/epic/plan-review.ts'
+import { getTaskDiff } from '../pi/extensions/epic/diff.ts'
 import {
   appendEvent,
   loadEpicEvents,
 } from '../pi/extensions/epic/persistence.ts'
-import { bootstrapEpicGitignore } from '../pi/extensions/epic/git-checkpoints.ts'
-import { currentTaskArtifactPath } from '../pi/extensions/epic/artifact-paths.ts'
+import { bootstrapEpicGitignore, RecoverableRepositoryError } from '../pi/extensions/epic/git-checkpoints.ts'
+import { currentTaskArtifactPath, taskHandoffPath } from '../pi/extensions/epic/artifact-paths.ts'
 import {
   createEpicServices,
   type EpicServiceDependencies,
 } from '../pi/extensions/epic/services.ts'
 import { createTaskExecutionMachine } from '../pi/extensions/epic/machines/task-execution-machine.ts'
+import { validateTaskExecutionResult } from '../pi/extensions/epic/machines/epic-machine.ts'
+import { VerificationStore, taskVerificationPath } from '../pi/extensions/epic/verification-store.ts'
 import type { AgentRunResult } from '../pi/extensions/epic/agents.ts'
 import type {
   EpicDomainState,
@@ -157,6 +160,8 @@ function dependencies(calls: string[]): EpicServiceDependencies {
       output:
         input.role === 'verification-planner'
           ? JSON.stringify({ version: 1, criterionVersion: 1, criteria: [], obligations: [] })
+          : input.role === 'handoff-writer'
+          ? '# Project Handoff\n\n## Current functionality\n- Package metadata exists.\n\n## Architecture\n- package.json defines the package.\n\n## Invariants\n- Preserve package metadata.\n'
           : input.role === 'reviewer'
           ? JSON.stringify({
               passed: true,
@@ -580,7 +585,21 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
     assert.ok(firstTask)
     const initial = { ...state, tasks: [firstTask, secondTask] }
     const calls: string[] = []
-    const epicServices = services(calls)
+    const implementerPrompts: string[] = []
+    const base = dependencies(calls)
+    const epicServices = createEpicServices(
+      context(),
+      () => ({ stage: 'implementing', wait: 'active' }),
+      { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 },
+      configuration(),
+      {
+        ...base,
+        runAgentActor: async input => {
+          if (input.role === 'implementer') implementerPrompts.push(input.prompt)
+          return base.runAgentActor(input)
+        },
+      }
+    )
     const actor = createActor(createTaskExecutionMachine(epicServices), {
       input: { domain: initial },
     })
@@ -623,9 +642,164 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
       t2.taskBaselineSha,
       await gitOutput(root, ['rev-parse', 'HEAD'])
     )
-    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'implementer'])
+    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'handoff-writer', 'implementer'])
+    assert.equal(implementerPrompts.length, 1)
+    assert.match(implementerPrompts[0], /# Project Handoff/)
+    assert.match(implementerPrompts[0], /Package metadata exists/)
+    assert.ok(implementerPrompts[0].indexOf('# Project Handoff') < implementerPrompts[0].indexOf('Implement only the current approved task'))
+    assert.equal(await fs.readFile(currentTaskArtifactPath(nextState), 'utf8'), '# Task 2\n')
     actor.stop()
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
 })
+
+async function awaitingAcceptedTask(
+  state: EpicDomainState,
+  epicServices: ReturnType<typeof createEpicServices>
+): Promise<EpicDomainState> {
+  const actor = createActor(createTaskExecutionMachine(epicServices), {
+    input: { domain: state },
+  })
+  try {
+    actor.start()
+    actor.send({ type: 'TASK.APPROVE' })
+    await waitFor(actor, snapshot => snapshot.value === 'awaitingReview', { timeout: 5_000 })
+    actor.send({ type: 'TASK.APPROVE' })
+    const output = validateTaskExecutionResult(await toPromise(actor))
+    assert.equal(output.kind, 'completed')
+    return output.domain
+  } finally {
+    actor.stop()
+  }
+}
+
+test('final task generates a checkpointed handoff only after approval, and failed generation retries', async () => {
+  const { root, state } = await fixture()
+  const calls: string[] = []
+  const base = dependencies(calls)
+  let attempts = 0
+  const epicServices = createEpicServices(context(), () => ({ stage: 'final_verification', wait: 'active' }),
+    { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 }, configuration(), {
+      ...base,
+      runAgentActor: async invocation => {
+        const result = await base.runAgentActor(invocation)
+        if (invocation.role === 'handoff-writer') {
+          attempts++
+          if (attempts === 1) return { ...result, exitCode: 1, stderr: 'Writer unavailable' }
+        }
+        return result
+      },
+    })
+  try {
+    const baseline = await gitOutput(root, ['rev-parse', 'HEAD'])
+    await new VerificationStore(taskVerificationPath(state), {
+      now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0,
+    }).initialize(state)
+    await assert.rejects(epicServices.checkpointTask({ ...state, taskBaselineSha: baseline }), /acceptance of the current attempt and report/)
+    assert.deepEqual(calls, [])
+    const accepted = await awaitingAcceptedTask(state, epicServices)
+    assert.equal(attempts, 0)
+    const artifact = await fs.readFile(currentTaskArtifactPath(accepted), 'utf8')
+    await assert.rejects(epicServices.checkpointTask(accepted), /Handoff writer failed: Writer unavailable/)
+    assert.equal(await gitOutput(root, ['rev-parse', 'HEAD']), baseline)
+    await assert.rejects(fs.access(taskHandoffPath(accepted, 0)), { code: 'ENOENT' })
+    const completed = await epicServices.checkpointTask(accepted)
+    assert.equal(attempts, 2)
+    assert.equal(completed.checkpoint?.kind, 'task')
+    const stored = await gitOutput(root, ['show', 'HEAD:.pi/epics/runs/run-1/handoffs/task-001.md'])
+    assert.match(stored, /# Project Handoff/)
+    assert.equal(await fs.readFile(currentTaskArtifactPath(accepted), 'utf8'), artifact)
+    const events = await loadEpicEvents(accepted)
+    assert.equal(events.filter(event => event.type === 'agent_started' && event.payload.role === 'handoff-writer').length, 2)
+    assert.equal(events.filter(event => event.type === 'task_handoff_prepared').length, 1)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('checkpoint retry reuses an already generated handoff after a Git lock failure', async () => {
+  const { root, state } = await fixture()
+  const calls: string[] = []
+  const base = dependencies(calls)
+  const lock = path.join(root, '.git', 'index.lock')
+  const epicServices = createEpicServices(context(), () => ({ stage: 'final_verification', wait: 'active' }),
+    { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 }, configuration(), {
+      ...base,
+      runAgentActor: async invocation => {
+        const result = await base.runAgentActor(invocation)
+        if (invocation.role === 'handoff-writer') await fs.writeFile(lock, '')
+        return result
+      },
+    })
+  try {
+    const accepted = await awaitingAcceptedTask(state, epicServices)
+    await assert.rejects(epicServices.checkpointTask(accepted), /index\.lock/)
+    const generated = await fs.readFile(taskHandoffPath(accepted, 0), 'utf8')
+    await fs.rm(lock)
+    const completed = await epicServices.checkpointTask(accepted)
+    assert.equal(completed.checkpoint?.kind, 'task')
+    assert.equal(calls.filter(role => role === 'handoff-writer').length, 1)
+    assert.equal(await fs.readFile(taskHandoffPath(accepted, 0), 'utf8'), generated)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('application changes during handoff generation require revalidation and block checkpointing', async () => {
+  const { root, state } = await fixture()
+  const base = dependencies([])
+  const epicServices = createEpicServices(context(), () => ({ stage: 'final_verification', wait: 'active' }),
+    { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 }, configuration(), {
+      ...base,
+      runAgentActor: async invocation => {
+        const result = await base.runAgentActor(invocation)
+        if (invocation.role === 'handoff-writer') await fs.writeFile(path.join(root, 'concurrent.txt'), 'Concurrent change\n')
+        return result
+      },
+    })
+  try {
+    const accepted = await awaitingAcceptedTask(state, epicServices)
+    const baseline = await gitOutput(root, ['rev-parse', 'HEAD'])
+    await assert.rejects(epicServices.checkpointTask(accepted), error =>
+      error instanceof RecoverableRepositoryError && error.requiresRevalidation &&
+      error.message.includes('changed during handoff generation'))
+    assert.equal(await gitOutput(root, ['rev-parse', 'HEAD']), baseline)
+    assert.equal(accepted.currentTaskIndex, 0)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+for (const scenario of ['large staged diff', 'large untracked diff'] as const) {
+  test(`handoff guard detects changes hidden by ${scenario}`, async () => {
+    const { root, state } = await fixture()
+    const base = dependencies([])
+    const target = path.join(root, 'z.txt')
+    const epicServices = createEpicServices(context(), () => ({ stage: 'final_verification', wait: 'active' }),
+      { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 }, configuration(), {
+        ...base,
+        runAgentActor: async invocation => {
+          const result = await base.runAgentActor(invocation)
+          if (invocation.role === 'handoff-writer')
+            await fs.writeFile(target, 'Changed during handoff\n')
+          return result
+        },
+      })
+    try {
+      const accepted = await awaitingAcceptedTask(state, epicServices)
+      const baseline = await gitOutput(root, ['rev-parse', 'HEAD'])
+      await fs.writeFile(path.join(root, 'a.txt'), 'x'.repeat(155_000) + '\n')
+      if (scenario === 'large staged diff') await git(root, ['add', 'a.txt'])
+      await fs.writeFile(target, 'Original\n')
+      const promptDiff = await getTaskDiff(root, baseline)
+      await assert.rejects(epicServices.checkpointTask(accepted), error =>
+        error instanceof RecoverableRepositoryError && error.requiresRevalidation &&
+        error.message.includes('changed during handoff generation'))
+      assert.equal(await getTaskDiff(root, baseline), promptDiff)
+      assert.equal(await gitOutput(root, ['rev-parse', 'HEAD']), baseline)
+    } finally {
+      await fs.rm(root, { recursive: true, force: true })
+    }
+  })
+}

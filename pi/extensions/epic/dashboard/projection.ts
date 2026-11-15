@@ -627,6 +627,8 @@ function taskAgentName(
       return 'Reviewer'
     case 'task-reviewer':
       return 'Task Reviewer'
+    case 'handoff-writer':
+      return 'Handoff Writer'
     case 'scout':
       return 'Scout'
     default:

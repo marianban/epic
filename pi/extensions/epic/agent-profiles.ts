@@ -53,6 +53,14 @@ const DEFAULT_AGENT_PROFILES: Record<AgentRole, AgentProfile> = {
     temperature: 0.1,
     thinking: 'high',
   },
+  'handoff-writer': {
+    role: 'handoff-writer',
+    systemPromptPath: '.pi/agents/handoff-writer.md',
+    tools: ['read', 'grep', 'find', 'ls'],
+    readOnly: true,
+    temperature: 0.1,
+    thinking: 'low',
+  },
   'verification-planner': {
     role: 'verification-planner',
     systemPromptPath: '.pi/agents/verification-planner.md',
@@ -83,6 +91,7 @@ export const CANONICAL_AGENT_ROLE_ORDER: readonly AgentRole[] = [
   'implementer',
   'verifier',
   'reviewer',
+  'handoff-writer',
   'plan-reviewer',
   'task-reviewer',
 ]
