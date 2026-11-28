@@ -15,7 +15,7 @@ test('configuration resolves documented defaults once at the composition boundar
       maxOutputBytes: 20_000,
       maxScoutRounds: 3,
       maxRepairsPerItem: 3,
-      maxAcceptancePlanRepairs: 2,
+      maxAcceptancePlanRepairs: 4,
       maxTaskInfrastructureRetries: 1,
       taskVerificationTimeoutMs: 1_800_000,
       maxTaskPlanRepairs: 2,

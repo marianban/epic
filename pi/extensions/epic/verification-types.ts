@@ -6,8 +6,8 @@ import type {
 } from './types.ts'
 import type { BrowserProbe, RecordedBrowserConclusion } from './browser-evidence-types.ts'
 
-export type VerificationMethod =
-  'automated' | 'agent_browser' | 'static' | 'human_only'
+import type { ApprovedCriterion, VerificationMethod, VerificationPlan } from './verification-contract.ts'
+export type { ApprovedCriterion, BrowserStep, VerificationMethod, VerificationObligation, VerificationPlan } from './verification-contract.ts'
 export type EvidenceGap =
   'human_only' | 'blocked' | 'not_attempted' | 'inconclusive'
 export type CriterionStatus =
@@ -17,39 +17,6 @@ export interface SuspectedFailure {
   contradiction: string
   uncertainty: string
   confirmationCheck: string
-}
-export interface ApprovedCriterion {
-  id: string
-  text: string
-}
-export type BrowserStep =
-  | { action: 'click' | 'press'; selector: string; value: string }
-  | { action: 'text' | 'visible'; selector: string; value: string }
-  | { action: 'pointer'; x: number; y: number }
-  | { action: 'mouse_down' | 'mouse_up'; button: 'left' | 'middle' | 'right' }
-  | { action: 'click_at'; x: number; y: number; button: 'left' | 'middle' | 'right' }
-  | { action: 'hold'; keys: string[]; durationMs: number }
-  | { action: 'resize'; width: number; height: number }
-  | { action: 'playwright'; code: string }
-  | { action: 'inspect' | 'observe' | 'fixture'; expression: string }
-  | { action: 'key_down' | 'key_up'; key: string }
-  | { action: 'wait'; durationMs: number }
-  | { action: 'capture'; selector?: string; count: number; intervalMs: number }
-export interface VerificationObligation {
-  id: string
-  criterionId: string
-  expected: string
-  method: VerificationMethod
-  command?: string
-  /** Optional starting suggestions for agent_browser; executable steps for automated. */
-  steps?: BrowserStep[]
-  reason?: string
-}
-export interface VerificationPlan {
-  version: number
-  criterionVersion: number
-  criteria: ApprovedCriterion[]
-  obligations: VerificationObligation[]
 }
 export interface AcceptanceEvidence {
   obligationId: string

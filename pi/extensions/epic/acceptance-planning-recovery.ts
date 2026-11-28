@@ -25,7 +25,8 @@ export async function recoverAcceptancePlanning(
   const started = events
     .filter(
       (event) =>
-        event.type === 'acceptance_plan_attempt_started' &&
+        (event.type === 'acceptance_plan_attempt_started' ||
+          event.type === 'acceptance_plan_batch_started') &&
         event.payload.taskId === taskId
     )
     .at(-1)

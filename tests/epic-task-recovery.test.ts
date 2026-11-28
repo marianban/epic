@@ -177,6 +177,16 @@ function dependencies(calls: string[]): EpicServiceDependencies {
       stderr: '',
       stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
     }
+    if (input.role === 'verification-planner') {
+      assert.ok(input.acceptancePlan)
+      const submission = { callId: 'plan', issues: [], accepted: true }
+      result.acceptancePlan = {
+        submissions: [submission], exhausted: false,
+        plan: { version: input.acceptancePlan.scenarioVersion, criterionVersion: input.acceptancePlan.criterionVersion, criteria: input.acceptancePlan.criteria, obligations: [] },
+      }
+      await input.onPlanSubmission?.(submission, 1, result.stdoutLogPath)
+      result.output = ''
+    }
     return result
   }
   return { runAgentActor, timer: { setTimeout, clearTimeout } }

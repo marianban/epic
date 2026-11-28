@@ -11,6 +11,7 @@ import {
   taskVerificationPath,
 } from './verification-store.ts'
 import { prepareAcceptancePlan } from './acceptance-planning.ts'
+import type { AcceptancePlanInvocation } from './acceptance-plan-session.ts'
 import { finalizeReviewReport } from './verification-report.ts'
 import { runTaskVerification } from './verification-runner.ts'
 import { browserVerificationPrompt } from './browser-verification-prompt.ts'
@@ -338,7 +339,8 @@ export function createEpicServices(
     action: string,
     taskId: string | undefined,
     invocationId: string,
-    operation?: VerificationOperation
+    operation?: VerificationOperation,
+    planning?: AcceptancePlanInvocation
   ): Promise<AgentRunResult> => {
     prompt = await withTaskHandoff(state, role, prompt)
     const profile = resolveAgentProfile(role, configuration)
@@ -406,6 +408,8 @@ export function createEpicServices(
           timeoutMs,
           signal: operation?.signal ?? ctx.signal,
           bridge: operation?.bridge,
+          acceptancePlan: planning?.context,
+          onPlanSubmission: planning?.onSubmission,
           onProgress: (message) =>
             ctx.ui.setStatus('epic', `${state.epicId}: ${message}`),
         })
@@ -760,7 +764,7 @@ export function createEpicServices(
         initialize: () => store.initialize(state),
         write: (record) => store.write(record),
         persistPlan: (plan) => persistImmutableJsonArtifact(state, `reviews/${randomUUID()}-verification-plan.json`, plan),
-        run: (prompt, invocationId) => runRoleInvocation(state, 'verification-planner', prompt, 'acceptance scenario planning', state.tasks?.[state.currentTaskIndex]?.id, invocationId),
+        run: (prompt, invocationId, planning) => runRoleInvocation(state, 'verification-planner', prompt, 'acceptance scenario planning', state.tasks?.[state.currentTaskIndex]?.id, invocationId, undefined, planning),
         event: (type, timestamp, payload) => appendEvent(state, getBoundary().stage, timestamp, type, payload),
       })
     },

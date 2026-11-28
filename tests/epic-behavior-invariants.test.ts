@@ -100,6 +100,23 @@ test('agent output collector reports protocol failures independently of process 
   assert.equal(collector.finish().failureReason, 'provider unavailable')
 })
 
+test('agent output collector preserves failed retries and errors after recovery', () => {
+  const collector = new AgentOutputCollector()
+  const append = (event: unknown) =>
+    collector.append(Buffer.from(`${JSON.stringify(event)}\n`))
+  append({ type: 'message_end', message: {
+    role: 'assistant', content: [], stopReason: 'error', errorMessage: 'rate limit',
+  } })
+  append({ type: 'auto_retry_end', success: false, attempt: 1 })
+  assert.equal(collector.snapshot().failureReason, 'rate limit')
+  append({ type: 'auto_retry_end', success: true, attempt: 2 })
+  assert.equal(collector.snapshot().failureReason, undefined)
+  append({ type: 'message_end', message: {
+    role: 'assistant', content: [], stopReason: 'error', errorMessage: 'provider unavailable',
+  } })
+  assert.equal(collector.finish().failureReason, 'provider unavailable')
+})
+
 test('agent profiles merge defaults and partial overrides into a complete canonical collection', () => {
   const configuration = {
     agents: {

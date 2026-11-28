@@ -13,12 +13,14 @@ import type {
   PlannerContextRequest,
   EpicTask,
 } from './types.ts'
-import { createAgentRunStdoutLog } from './agent-runs.ts'
+import { createAgentRunStdoutLog, type AgentRunStdoutLog } from './agent-runs.ts'
 import { redactSecrets } from './tools.ts'
 import { wrapSandboxedInvocation } from './execution-sandbox.ts'
 import { stripProtocolImageData } from './agent-image-log.ts'
+import { AcceptancePlanSession, validateAcceptancePlanContext, type AcceptancePlanContext, type AcceptancePlanOutcome, type OnPlanSubmission, type PlanSubmission } from './acceptance-plan-session.ts'
 
 export interface AgentRunResult {
+  acceptancePlan?: AcceptancePlanOutcome
   role: AgentRole
   exitCode: number
   output: string
@@ -30,6 +32,8 @@ export interface AgentRunResult {
   model?: string
 }
 export interface AgentRunOptions {
+  acceptancePlan?: AcceptancePlanContext
+  onPlanSubmission?: OnPlanSubmission
   agentRunDirectory: string
   signal?: AbortSignal
   onProgress?: (message: string) => void
@@ -106,6 +110,7 @@ function assistantMessages(event: Record<string, unknown>): Record<string, unkno
 }
 
 export interface AgentOutputSummary {
+  acceptancePlan?: AcceptancePlanOutcome
   output: string
   diagnosticTail: string
   failureReason?: string
@@ -135,6 +140,12 @@ function protocolFailureReason(
  * A filtered diagnostic stream is persisted by createAgentRunStdoutLog.
  */
 export class AgentOutputCollector {
+  private readonly planning: AcceptancePlanSession | undefined
+  private readonly onSubmission: ((submission: PlanSubmission, attempt: number) => void) | undefined
+  constructor(acceptancePlan?: AcceptancePlanContext, onSubmission?: (submission: PlanSubmission, attempt: number) => void) {
+    this.planning = acceptancePlan ? new AcceptancePlanSession(acceptancePlan) : undefined
+    this.onSubmission = onSubmission
+  }
   private readonly decoder = new StringDecoder('utf8')
   private pendingLine = ''
   private latestAssistantText = ''
@@ -154,11 +165,13 @@ export class AgentOutputCollector {
       this.processLine(this.pendingLine)
       this.pendingLine = ''
     }
+    this.planning?.finish()
     return this.snapshot()
   }
 
   snapshot(): AgentOutputSummary {
     return {
+      ...(this.planning ? { acceptancePlan: this.planning.snapshot() } : {}),
       output: this.latestAssistantText,
       diagnosticTail: this.diagnosticTail,
       failureReason: this.failureReason,
@@ -196,8 +209,22 @@ export class AgentOutputCollector {
       return
     }
     if (!isRecord(event)) return
+    // A recovered provider error no longer fails the run, even when the retry
+    // produces only tool calls and has no assistant text to clear it below.
+    if (event.type === 'auto_retry_end' && event.success === true)
+      this.failureReason = undefined
+    if (this.planning) {
+      const before = this.planning.snapshot().submissions.length
+      this.planning.observe(event)
+      const submissions = this.planning.snapshot().submissions
+      if (submissions.length > before) this.onSubmission?.(submissions[before], submissions.length)
+    }
 
-    const failureReason = protocolFailureReason(event)
+    // The local submission tool aborts after acceptance or exhaustion to stop
+    // the rest of a batch. Its final aborted response is not a provider failure.
+    const intentionalPlanningAbort = this.planning?.terminal &&
+      isRecord(event.message) && event.message.stopReason === 'aborted'
+    const failureReason = intentionalPlanningAbort ? undefined : protocolFailureReason(event)
     if (failureReason) this.failureReason = failureReason
 
     const output = assistantText(event)
@@ -295,6 +322,12 @@ export async function runAgent(
       `Agent profile role ${profile.role} does not match invocation role ${role}.`
     )
   }
+  if ((role === 'verification-planner') !== !!options.acceptancePlan)
+    throw new Error('Acceptance planning requires an explicit context exclusively for the verification-planner role.')
+  if (options.acceptancePlan) validateAcceptancePlanContext(options.acceptancePlan)
+  const timeoutMs = options.timeoutMs
+  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
+    throw new Error(`Agent timeout must be a positive integer: ${timeoutMs}`)
   const systemPrompt = await readPrompt(root, profile.systemPromptPath)
   // The guard belongs to the loaded extension package, not necessarily to the
   // target repository. This allows `pi -e /path/to/epic/index.ts` to run
@@ -314,28 +347,32 @@ export async function runAgent(
     '-e',
     guard,
     '--tools',
-    [...profile.tools, ...(options.bridge ? ['browser_verify', 'browser_conclude'] : [])].join(','),
+    [...profile.tools, ...(options.bridge ? ['browser_verify', 'browser_conclude'] : []), ...(options.acceptancePlan ? ['submit_acceptance_plan'] : [])].join(','),
   ]
   if (options.bridge) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'verifier-tools.ts'))
+  if (options.acceptancePlan) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'acceptance-planner-tools.ts'))
   if (profile.provider) args.push('--provider', profile.provider)
   if (profile.model) args.push('--model', profile.model)
   if (profile.thinking) args.push('--thinking', profile.thinking)
   const promptDir = await fs.mkdtemp(path.join(tmpdir(), 'pi-epic-'))
-  const promptPath = path.join(promptDir, `${role}.md`)
-  await fs.writeFile(promptPath, systemPrompt, {
-    encoding: 'utf8',
-    mode: 0o600,
-  })
-  args.push('--append-system-prompt', promptPath, userPrompt)
-  const timeoutMs = options.timeoutMs
-  if (!Number.isInteger(timeoutMs) || timeoutMs <= 0) {
-    throw new Error(`Agent timeout must be a positive integer: ${timeoutMs}`)
-  }
-  const invocation = getPiInvocation(args)
   const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_EPIC_ROLE: role }
-  if (options.bridge) { childEnv.PI_EPIC_BROWSER_URL = options.bridge.url; childEnv.PI_EPIC_BROWSER_TOKEN = options.bridge.token }
+  delete childEnv.PI_EPIC_ACCEPTANCE_CONTEXT
   let sandboxedInvocation: string
+  let stdoutLog: AgentRunStdoutLog
   try {
+    const promptPath = path.join(promptDir, `${role}.md`)
+    await fs.writeFile(promptPath, systemPrompt, { encoding: 'utf8', mode: 0o600 })
+    args.push('--append-system-prompt', promptPath, userPrompt)
+    if (options.acceptancePlan) {
+      const contextPath = path.join(promptDir, 'acceptance-context.json')
+      await fs.writeFile(contextPath, JSON.stringify(options.acceptancePlan), { mode: 0o600 })
+      childEnv.PI_EPIC_ACCEPTANCE_CONTEXT = contextPath
+    }
+    if (options.bridge) {
+      childEnv.PI_EPIC_BROWSER_URL = options.bridge.url
+      childEnv.PI_EPIC_BROWSER_TOKEN = options.bridge.token
+    }
+    const invocation = getPiInvocation(args)
     sandboxedInvocation = await wrapSandboxedInvocation(
       root,
       invocation.command,
@@ -344,11 +381,11 @@ export async function runAgent(
     )
     childEnv.PI_EPIC_SANDBOX = '1'
     childEnv.npm_config_cache = path.join(promptDir, 'npm-cache')
+    stdoutLog = createAgentRunStdoutLog(options.agentRunDirectory, role)
   } catch (error) {
     await fs.rm(promptDir, { recursive: true, force: true })
     throw error
   }
-  const stdoutLog = createAgentRunStdoutLog(options.agentRunDirectory, role)
   return new Promise((resolve, reject) => {
     const child = spawn('/bin/bash', ['-c', sandboxedInvocation], {
       cwd: root,
@@ -357,7 +394,17 @@ export async function runAgent(
       env: childEnv,
       signal: options.signal,
     })
-    const outputCollector = new AgentOutputCollector()
+    let submissionEvents = Promise.resolve()
+    const outputCollector = new AgentOutputCollector(options.acceptancePlan, (submission, attempt) => {
+      if (options.onPlanSubmission) {
+        const onSubmission = options.onPlanSubmission
+        submissionEvents = submissionEvents.then(() => onSubmission(submission, attempt, stdoutLog.filePath))
+        void submissionEvents.catch((error: unknown) => {
+          fail(error instanceof Error ? error : new Error(String(error)))
+          child.kill('SIGTERM')
+        })
+      }
+    })
     let stderr = ''
     let settled = false
     let progressNotified = false
@@ -422,19 +469,22 @@ export async function runAgent(
       fail(new Error(`${role} agent timed out after ${timeoutMs}ms`))
     }, timeoutMs)
     child.on('error', (error) => fail(error))
-    child.on('close', (exitCode) => {
+    child.on('close', async (exitCode) => {
       if (settled) return
       let output: AgentOutputSummary
       try {
         output = outputCollector.finish()
+        await submissionEvents
       } catch (error) {
         fail(error instanceof Error ? error : new Error(String(error)))
         return
       }
+      if (settled) return
       settled = true
       cleanup()
       const failureReason = output.failureReason
       resolve({
+        ...(output.acceptancePlan ? { acceptancePlan: output.acceptancePlan } : {}),
         role,
         exitCode: failureReason ? 1 : (exitCode ?? 1),
         output: output.output || redactSecrets(output.diagnosticTail),

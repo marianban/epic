@@ -37,6 +37,12 @@ import { createEpicRuntime } from '../pi/extensions/epic/runtime.ts'
 import { projectDashboardState } from '../pi/extensions/epic/dashboard/projection.ts'
 import { formatEscalationMessage } from '../pi/extensions/epic/epic.ts'
 import type { AgentRunResult } from '../pi/extensions/epic/agents.ts'
+import { browserActionContracts } from '../pi/extensions/epic/verification-contract.ts'
+import {
+  AcceptancePlanSession,
+  acceptancePlanResultKind,
+  type AcceptancePlanOutcome,
+} from '../pi/extensions/epic/acceptance-plan-session.ts'
 import { AgentRunFailure } from '../pi/extensions/epic/agent-run-failure.ts'
 import type { EpicDomainState } from '../pi/extensions/epic/types.ts'
 import type { VerificationPlan } from '../pi/extensions/epic/verification-types.ts'
@@ -130,20 +136,83 @@ async function fixture(
       timer,
       runAgentActor: async (options) => {
         assert.equal(options.role, 'verification-planner')
-        assert.equal(options.profile.systemPromptPath, '.pi/agents/verification-planner.md')
+        assert.equal(
+          options.profile.systemPromptPath,
+          '.pi/agents/verification-planner.md'
+        )
         assert.equal(options.bridge, undefined)
         prompts.push(options.prompt)
-        const response = responses.shift()
+        assert.ok(options.acceptancePlan)
+        const session = new AcceptancePlanSession(options.acceptancePlan)
+        let response = responses.shift()
         assert.notEqual(
           response,
           undefined,
           'Unexpected extra planner invocation'
         )
         if (response instanceof Error) throw response
+        let acceptancePlan: AcceptancePlanOutcome | undefined
+        if (typeof response === 'string') {
+          while (typeof response === 'string') {
+            let args: unknown
+            try {
+              args = JSON.parse(response) as unknown
+            } catch {
+              args = {}
+            }
+            const id = `call-${session.snapshot().submissions.length + 1}`
+            session.observe({
+              type: 'tool_execution_start',
+              toolName: 'submit_acceptance_plan',
+              toolCallId: id,
+              args,
+            })
+            let result: unknown
+            let isError = false
+            try {
+              result = {
+                details: {
+                  kind: acceptancePlanResultKind,
+                  plan: session.validate(args),
+                },
+              }
+            } catch {
+              result = { details: {} }
+              isError = true
+            }
+            session.observe({
+              type: 'tool_execution_end',
+              toolName: 'submit_acceptance_plan',
+              toolCallId: id,
+              result,
+              isError,
+            })
+            const outcome = session.snapshot()
+            const submission = outcome.submissions.at(-1)
+            assert.ok(submission)
+            await options.onPlanSubmission?.(
+              submission,
+              outcome.submissions.length,
+              path.join(
+                root,
+                `verification-planner-${prompts.length}.stdout.log`
+              )
+            )
+            if (session.terminal) break
+            response = responses.shift()
+            assert.equal(
+              typeof response,
+              'string',
+              'Expected a correction within the same invocation'
+            )
+          }
+          acceptancePlan = session.finish()
+        }
         return {
           role: 'verification-planner',
           exitCode: 0,
-          output: typeof response === 'string' ? response : '',
+          output: '',
+          ...(acceptancePlan ? { acceptancePlan } : {}),
           stderr: '',
           stdoutLogPath: path.join(
             root,
@@ -214,25 +283,25 @@ test('planner contract includes valid full-plan, method, and browser action exam
     .split('\n')
     .find((line) => line.startsWith('Browser step examples'))
   assert.ok(stepsLine)
-  const steps = JSON.parse(
-    stepsLine.slice(stepsLine.indexOf(': ') + 2)
-  ) as { action: string }[]
-  steps.forEach((step, index) => validateBrowserStep(step, `examples[${index}]`))
-  const expectedActions = [
-    'click', 'press', 'text', 'visible', 'pointer', 'mouse_down', 'mouse_up',
-    'click_at', 'hold', 'resize', 'playwright', 'inspect', 'observe', 'fixture',
-    'key_down', 'key_up', 'wait', 'capture',
-  ]
+  const steps = JSON.parse(stepsLine.slice(stepsLine.indexOf(': ') + 2)) as {
+    action: string
+  }[]
+  steps.forEach((step, index) =>
+    validateBrowserStep(step, `examples[${index}]`)
+  )
+  const expectedActions = Object.keys(browserActionContracts)
   assert.deepEqual(
     [...new Set(steps.map((step) => step.action))].sort(),
     expectedActions.sort()
   )
-  assert.match(prompt, /omit steps by default/)
-  const browserMethod = methods.find((method) => method.method === 'agent_browser')
+  assert.match(prompt, /Include useful suggested steps/)
+  const browserMethod = methods.find(
+    (method) => method.method === 'agent_browser'
+  )
   assert.ok(browserMethod)
   assert.equal(Object.hasOwn(browserMethod, 'steps'), false)
   assert.match(prompt, /"action":"inspect","expression"/)
-  assert.match(prompt, /ONE valid JSON object/)
+  assert.match(prompt, /Call submit_acceptance_plan/)
 })
 
 test('the Arkanoid browser-step shape reports an exact field path and never normalizes it', () => {
@@ -249,7 +318,7 @@ test('the Arkanoid browser-step shape reports an exact field path and never norm
         error.issues.map(({ path, code }) => ({ path, code })),
         [{ path: 'obligations[0].steps[0].action', code: 'unknown_action' }]
       )
-      assert.match(error.message, /received undefined/)
+      assert.match(error.message, /action/)
       return true
     }
   )
@@ -273,12 +342,20 @@ test('failed agent telemetry is persisted before the invocation failure propagat
     model: 'measured-model',
     usage: { totalTokens: 15, incomplete: true },
   }
-  const f = await fixture(t, [new AgentRunFailure(new Error('Agent timed out'), telemetry)])
-  await assert.rejects(f.services.prepareVerification(f.state), /Agent timed out/)
-  const finished = (await loadEpicEvents(f.state)).find((event) => event.type === 'agent_finished')
+  const f = await fixture(t, [
+    new AgentRunFailure(new Error('Agent timed out'), telemetry),
+  ])
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    /Agent timed out/
+  )
+  const finished = (await loadEpicEvents(f.state)).find(
+    (event) => event.type === 'agent_finished'
+  )
   assert.ok(finished)
   assert.equal(finished.payload.exitCode, 1)
-  for (const [key, value] of Object.entries(telemetry)) assert.deepEqual(finished.payload[key], value)
+  for (const [key, value] of Object.entries(telemetry))
+    assert.deepEqual(finished.payload[key], value)
 })
 
 test('first-attempt success freezes a plan before implementation without charging verification', async (t) => {
@@ -304,16 +381,14 @@ test('first-attempt success freezes a plan before implementation without chargin
   assert.equal(accepted.payload.stdoutLogPath, finished?.payload.stdoutLogPath)
 })
 
-test('malformed steps and trailing JSON receive precise corrections within three calls', async (t) => {
+test('invalid submissions receive corrections within one planner invocation', async (t) => {
   const f = await fixture(t, [
     malformedPlan(),
     JSON.stringify(validPlan()) + ']}',
     JSON.stringify(validPlan()),
   ])
   await f.services.prepareVerification(f.state)
-  assert.equal(f.prompts.length, 3)
-  assert.match(f.prompts[1], /obligations\[0\].steps\[0\].action/)
-  assert.match(f.prompts[2], /invalid_json/)
+  assert.equal(f.prompts.length, 1)
   for (const prompt of f.prompts) assert.match(prompt, /Complete example/)
   const events = await loadEpicEvents(f.state)
   const planning = events.filter((event) =>
@@ -333,6 +408,8 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
     malformedPlan(),
     malformedPlan(),
     malformedPlan(),
+    malformedPlan(),
+    malformedPlan(),
     JSON.stringify(validPlan()),
   ])
   f.actor.send({ type: 'TASK.APPROVE' })
@@ -342,13 +419,13 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
     { timeout: 2_000 }
   )
   const failed = f.actor.getSnapshot()
-  assert.equal(f.prompts.length, 3)
+  assert.equal(f.prompts.length, 1)
   assert.deepEqual(f.work, { implement: 0, verify: 0, finalize: 0 })
   assert.equal(failed.context.domain.taskApproved, true)
   assert.equal(failed.context.domain.implementationAttempt, 0)
   assert.equal(failed.context.domain.lastVerificationReportPath, undefined)
   assert.equal(failed.context.domain.verificationReadiness, undefined)
-  assert.match(failed.context.failureReason ?? '', /after 3 attempt/)
+  assert.match(failed.context.failureReason ?? '', /after 5 attempt/)
   assert.equal(failed.can({ type: 'TASK.APPROVE' }), false)
   assert.equal(
     failed.can({ type: 'TASK.DECIDE', request: { kind: 'approve' } }),
@@ -374,7 +451,7 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
   assert.equal(new Set(started.map((event) => event.payload.batchId)).size, 2)
   assert.deepEqual(
     started.map((event) => event.payload.attempt),
-    [1, 2, 3, 1]
+    [1, 2, 3, 4, 5, 1]
   )
 })
 
@@ -390,6 +467,24 @@ test('zero planning repairs allows exactly one call independently of infrastruct
   })
   assert.equal(f.prompts.length, 1)
   assert.deepEqual((await f.store.read()).invocations, [])
+})
+
+test('prose-only JSON cannot submit a plan or consume submission repairs', async (t) => {
+  const f = await fixture(t, [{ output: JSON.stringify(validPlan()) }])
+  await assert.rejects(f.services.prepareVerification(f.state), (error) => {
+    assert.ok(error instanceof AcceptancePlanningError)
+    assert.equal(error.category, 'invalid_output')
+    assert.equal(error.attempts, 0)
+    assert.match(error.message, /No successful submit_acceptance_plan/)
+    return true
+  })
+  const record = await f.store.read()
+  assert.equal(record.plan, undefined)
+  assert.deepEqual(record.plans, [])
+  const failure = (await loadEpicEvents(f.state)).find(
+    (event) => event.type === 'acceptance_plan_failed'
+  )
+  assert.equal(failure?.payload.exhausted, false)
 })
 
 for (const response of [
@@ -464,7 +559,12 @@ test('storage and persisted-criteria errors are not retried', async (t) => {
         return {
           role: 'verification-planner',
           exitCode: 0,
-          output: JSON.stringify(validPlan()),
+          output: '',
+          acceptancePlan: {
+            submissions: [{ callId: 'call', issues: [], accepted: true }],
+            plan: validPlan(),
+            exhausted: false,
+          },
           stderr: '',
           stdoutLogPath: 'verification-planner.log',
         }
@@ -484,6 +584,8 @@ test('storage and persisted-criteria errors are not retried', async (t) => {
 test('replanning failure resumes to verification without repeating implementation', async (t) => {
   const f = await fixture(t, [
     JSON.stringify(validPlan()),
+    malformedPlan(),
+    malformedPlan(),
     malformedPlan(),
     malformedPlan(),
     malformedPlan(),
@@ -748,9 +850,9 @@ test('old 7/12 runs fail with an incompatibility diagnosis and no migration', as
   )
 })
 
-test('planning repair configuration defaults to two and accepts zero, rejecting invalid limits', async (t) => {
+test('planning repair configuration defaults to four and accepts zero, rejecting invalid limits', async (t) => {
   const f = await fixture(t, [])
-  assert.equal(f.configuration.maxAcceptancePlanRepairs, 2)
+  assert.equal(f.configuration.maxAcceptancePlanRepairs, 4)
   const file = path.join(f.root, '.pi', 'epic.config.json')
   await fs.mkdir(path.dirname(file), { recursive: true })
   await fs.writeFile(file, JSON.stringify({ maxAcceptancePlanRepairs: 0 }))
@@ -770,8 +872,16 @@ test('planning repair configuration defaults to two and accepts zero, rejecting 
   }
 })
 
-test('previous checklist-free schema 8/machine 13 is explicitly incompatible', async t => {
+test('previous checklist-free schema 8/machine 13 is explicitly incompatible', async (t) => {
   const f = await fixture(t, [])
-  const old = { schemaVersion: 8, machineVersion: 13, ...f.metadata, snapshot: {} }
-  assert.throws(() => parsePersistedEpicEnvelope(old), /found schema\/machine version 8\/13.*Required schema\/machine version 13\/14; no compatibility migration was applied/)
+  const old = {
+    schemaVersion: 8,
+    machineVersion: 13,
+    ...f.metadata,
+    snapshot: {},
+  }
+  assert.throws(
+    () => parsePersistedEpicEnvelope(old),
+    /found schema\/machine version 8\/13.*Required schema\/machine version 13\/14; no compatibility migration was applied/
+  )
 })
