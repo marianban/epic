@@ -33,6 +33,7 @@ export async function readProbeVideo(input: {
     )
     await page.goto(decoderUrl, { timeout: input.operation.remainingMs() })
     return await page.evaluate(
+      /* ignore coverage: Playwright serializes this function into Chromium. */
       async ({ offsetsMs, timeoutMs }) => {
         const video = document.createElement('video')
         video.muted = true
