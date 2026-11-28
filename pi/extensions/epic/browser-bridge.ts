@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { concludeBrowserProbe } from './browser-conclusion.ts'
 import { browserProbeResponse } from './browser-image-transport.ts'
+import { extractProbeVideoFrames } from './browser-video.ts'
 import type {
   BrowserProbe,
   BrowserProbeLimits,
@@ -34,7 +35,7 @@ export async function openBrowserBridge(
   const server = createServer(async (request, response) => {
     if (
       request.method !== 'POST' ||
-      !['/scenario', '/conclude'].includes(request.url ?? '') ||
+      !['/scenario', '/frames', '/conclude'].includes(request.url ?? '') ||
       request.headers.authorization !== `Bearer ${token}`
     ) {
       response.writeHead(403).end()
@@ -55,6 +56,8 @@ export async function openBrowserBridge(
         obligationId: string
         steps: BrowserStep[]
         conclusion?: BrowserConclusion
+        probeId?: string
+        offsetsMs?: unknown
       }
       const obligation = plan.obligations.find(
         (o) => o.id === input.obligationId && o.method === 'agent_browser'
@@ -85,6 +88,24 @@ export async function openBrowserBridge(
         response
           .writeHead(200, { 'content-type': 'application/json' })
           .end(JSON.stringify(result))
+      } else if (request.url === '/frames') {
+        const probe = options.probes.find(p =>
+          p.id === input.probeId &&
+          p.obligationId === obligation.id &&
+          p.invocationId === options.invocationId &&
+          p.identity === scope.input.identity &&
+          p.attempt === scope.input.attempt
+        )
+        if (!probe) throw new Error('Recording must come from this obligation and invocation.')
+        const images = await extractProbeVideoFrames({
+          browser: scope.browser, probe, offsetsMs: input.offsetsMs,
+          artifactRoot: scope.input.artifactRoot, operation: scope.input.operation,
+          maxFrames: options.limits.maxFrames,
+        })
+        probe.images.push(...images)
+        response
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify(await browserProbeResponse(probe, images)))
       } else {
         const probe = await scope.probe(
           obligation,
@@ -100,7 +121,7 @@ export async function openBrowserBridge(
         if (prior >= 0) evidence.splice(prior, 1)
         response
           .writeHead(200, { 'content-type': 'application/json' })
-          .end(JSON.stringify(await browserProbeResponse(probe)))
+          .end(JSON.stringify(await browserProbeResponse(probe, probe.images)))
       }
     } catch (error) {
       response.writeHead(400).end(

@@ -3,6 +3,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { assertSuspectedFailure } from './evidence-outcome.ts'
+import { browserProbeArtifacts } from './browser-evidence-types.ts'
 import type {
   AcceptanceEvidence,
   VerificationObligation,
@@ -166,16 +167,15 @@ export async function concludeBrowserProbe(input: {
     ...(c.gap ? { gap: c.gap } : {}),
     method: 'agent_browser',
     artifacts: [artifact],
-    attachments: cited.flatMap((p) => [
-      p.artifact,
-      ...p.images.map((i) => i.path),
-      ...(p.trace ? [p.trace] : []),
-    ]),
+    attachments: cited.flatMap(browserProbeArtifacts),
     identity: input.identity,
     attempt: input.attempt,
     conclusion,
     reproduction: JSON.stringify(
-      cited.map((p) => ({ probeId: p.id, steps: p.steps }))
+      cited.map((p) => {
+        const videoOffsetsMs = p.images.flatMap(i => i.videoFrame && ids.has(i.id) ? [i.videoFrame.offsetMs] : [])
+        return { probeId: p.id, steps: p.steps, ...(videoOffsetsMs.length ? { videoOffsetsMs } : {}) }
+      })
     ),
   }
   // The conclusion and all referenced runtime records remain immutable on disk.

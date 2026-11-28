@@ -184,6 +184,8 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     ).join('/')
     return `[${label}](${href})`
   }
+  const citedIds = new Set(report.criteria.flatMap(c => c.evidence.flatMap(e => e.conclusion?.evidenceIds ?? [])))
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
   return [
     `# Task ${report.taskId} human review`,
     '',
@@ -221,8 +223,9 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     '## Browser probes (each ran on a fresh page)',
     ...(report.cycle?.probes ?? []).flatMap(p => [
       `- ${artifactLink(`Probe ${p.id}`, p.artifact)}, obligation ${p.obligationId}, invocation ${p.invocationId}, ${p.startedAt}–${p.completedAt}.`,
+      ...(p.video ? [`  - ${artifactLink('Watch recording (WebM)', p.video.path)} · ${seconds(p.video.durationMs)} · ${p.video.width}×${p.video.height}.`] : []),
       ...p.observations.map(o => `  - ${o.id} at ${o.timestamp}: ${o.kind}, ${JSON.stringify(o.value)}${o.passed === undefined ? '' : ` (assertion ${o.passed ? 'passed' : 'failed'})`}`),
-      ...p.images.map(i => `  - ${artifactLink(`Image ${i.id}`, i.path)} at ${i.timestamp}, ${i.width}×${i.height}${i.selector ? `, crop ${i.selector}` : ''}.`),
+      ...p.images.map(i => `  - ${artifactLink(`Image ${i.id}`, i.path)} at ${i.videoFrame ? `${seconds(i.videoFrame.offsetMs)} in the recording${citedIds.has(i.id) ? ' (cited)' : ''}` : i.timestamp}, ${i.width}×${i.height}${i.selector ? `, crop ${i.selector}` : ''}.`),
       ...p.runtimeErrors.map(e => `  - Application/runtime error: ${e}`),
       ...p.probeErrors.map(e => `  - Probe error: ${e}`),
     ]),

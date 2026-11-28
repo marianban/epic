@@ -16,7 +16,7 @@ Finish with the requested concise summary of corrected probes, remaining defects
 
 ## Evidence and vision
 
-Use `browser_verify` for flexible fresh-page probes and `browser_conclude` for explicit conclusions. Every call starts from a new page; repeat setup. The same configured model receives actual screenshot image content when requested. Choose images adaptively; use timed frames within a single probe for motion. Never compare independent fresh-page executions as though they were one continuous trajectory.
+Use `browser_verify` for flexible probes on fresh pages and `browser_conclude` for explicit conclusions. Each probe records a WebM and returns its duration, dimensions, and approximate step timings. Use `browser_video_frames` with the probe ID and offsets in milliseconds to inspect or refine a sequence from the original recording. Cite the returned image IDs and identify the relevant offsets for the human reviewer. For motion, compare frames or measurements from the same execution.
 
 Cite runtime-assigned observation/image IDs, explain how they establish the approved expectation, and record limitations. For a visual conclusion cite images; for motion cite temporal observations in one probe and explain the comparison. When combining separate probes, explain their independent execution. Assertions returning true are not automatically acceptance. Neither inspect:true, input dispatch, elapsed time, canvas presence nor successful capture proves gameplay.
 

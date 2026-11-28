@@ -401,7 +401,7 @@ test('all browser tools are sequential and reject unknown/text-only models befor
     } as ExtensionAPI)
     assert.deepEqual(
       tools.map((t) => t.name),
-      ['browser_verify', 'browser_conclude']
+      ['browser_verify', 'browser_video_frames', 'browser_conclude']
     )
     for (const tool of tools) {
       assert.equal(tool.executionMode, 'sequential')

@@ -33,6 +33,16 @@ export default function verifierTools(pi: ExtensionAPI): void {
       throw new Error(`Browser verification failed: ${await response.text()}`)
     return response.json() as Promise<unknown>
   }
+  const probeOutput = (result: BrowserProbeResponse) => ({
+    content: [
+      { type: 'text' as const, text: JSON.stringify(result.probe) },
+      ...result.images.flatMap((frame) => [
+        { type: 'text' as const, text: `Image evidence ID: ${frame.id}` },
+        { type: 'image' as const, mimeType: frame.mimeType, data: frame.data },
+      ]),
+    ],
+    details: result.probe,
+  })
   pi.registerTool({
     name: 'browser_verify',
     executionMode: 'sequential',
@@ -55,20 +65,29 @@ export default function verifierTools(pi: ExtensionAPI): void {
         parameters,
         signal
       )) as BrowserProbeResponse
-      return {
-        content: [
-          { type: 'text' as const, text: JSON.stringify(result.probe) },
-          ...result.images.flatMap((frame) => [
-            { type: 'text' as const, text: `Image evidence ID: ${frame.id}` },
-            {
-              type: 'image' as const,
-              mimeType: frame.mimeType,
-              data: frame.data,
-            },
-          ]),
-        ],
-        details: result.probe,
-      }
+      return probeOutput(result)
+    },
+  })
+  pi.registerTool({
+    name: 'browser_video_frames',
+    executionMode: 'sequential',
+    label: 'Extract screenshots from browser recording',
+    description:
+      'Extract PNG screenshots from the existing browser_verify WebM for this obligation, without replaying the probe. Use the probe video durationMs and approximate stepTimings to choose up to 12 distinct offsetsMs from the start, each less than durationMs. Request a broad sample, then refine around the event using the same probeId. The returned images are sorted by video offset and have citable evidence IDs. The video and offsets are available to human reviewers.',
+    parameters: {
+      type: 'object',
+      properties: {
+        obligationId: { type: 'string' },
+        probeId: { type: 'string' },
+        offsetsMs: { type: 'array', items: { type: 'integer', minimum: 0 }, minItems: 1, maxItems: 12, uniqueItems: true },
+      },
+      required: ['obligationId', 'probeId', 'offsetsMs'],
+      additionalProperties: false,
+    },
+    async execute(_id, parameters, signal, _update, ctx) {
+      checkVision(ctx.model)
+      const result = await request(new URL('/frames', url).href, parameters, signal) as BrowserProbeResponse
+      return probeOutput(result)
     },
   })
   pi.registerTool({

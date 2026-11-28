@@ -404,7 +404,8 @@ function agentTimeMs(
   }
 
   for (const startedAt of active.values()) {
-    intervals.push([startedAt, nowMs])
+    // The journal read can see a start written after the refresh sampled now.
+    if (startedAt < nowMs) intervals.push([startedAt, nowMs])
   }
 
   for (const run of activeAgentRuns) {

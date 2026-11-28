@@ -347,7 +347,7 @@ export async function runAgent(
     '-e',
     guard,
     '--tools',
-    [...profile.tools, ...(options.bridge ? ['browser_verify', 'browser_conclude'] : []), ...(options.acceptancePlan ? ['submit_acceptance_plan'] : [])].join(','),
+    [...profile.tools, ...(options.bridge ? ['browser_verify', 'browser_video_frames', 'browser_conclude'] : []), ...(options.acceptancePlan ? ['submit_acceptance_plan'] : [])].join(','),
   ]
   if (options.bridge) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'verifier-tools.ts'))
   if (options.acceptancePlan) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'acceptance-planner-tools.ts'))

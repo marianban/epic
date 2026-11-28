@@ -10,10 +10,12 @@ import type {
 import type {
   BrowserProbe,
   BrowserProbeLimits,
+  ProbeVideo,
 } from './browser-evidence-types.ts'
 import { validateBrowserStep } from './verification-plan.ts'
 import { captureFrames, validateCaptureBudget } from './browser-capture.ts'
 import { executeBrowserStep } from './browser-steps.ts'
+import { readProbeVideo } from './browser-video.ts'
 
 export async function runBrowserProbe(input: {
   browser: Browser
@@ -53,7 +55,11 @@ export async function runBrowserProbe(input: {
     artifact: path.join(execution.artifactRoot, `${id}-probe.json`),
     trace: path.join(execution.artifactRoot, `${id}-trace.zip`),
   }
-  const context = await input.browser.newContext()
+  const viewport = { width: 1280, height: 720 }
+  const context = await input.browser.newContext({ viewport })
+  const videoPath = path.join(execution.artifactRoot, `${id}-video.webm`)
+  const stepTimings: ProbeVideo['stepTimings'] = []
+  let recording: { page: Page; startedAt: number } | undefined
   let tracing = false
   let captureDurationMs = 0
   let abortClose: Promise<void> | undefined
@@ -68,36 +74,50 @@ export async function runBrowserProbe(input: {
     await context.tracing.start({ screenshots: true, snapshots: true })
     tracing = true
     const page = await context.newPage()
+    const videoStartedAt = execution.nowMs()
+    await page.screencast.start({ path: videoPath, size: viewport })
+    recording = { page, startedAt: videoStartedAt }
     input.monitor(page, probe.runtimeErrors)
     await input.ready(page)
     for (const [stepIndex, step] of input.steps.entries()) {
       execution.operation.remainingMs()
-      if (step.action === 'capture') {
-        const start = execution.nowMs()
-        await captureFrames({
-          page,
-          step,
-          stepIndex,
-          artifactRoot: execution.artifactRoot,
-          operation: execution.operation,
-          nowMs: execution.nowMs,
-          images: probe.images,
-          maxDurationMs: input.limits.maxCaptureDurationMs - captureDurationMs,
-        })
-        captureDurationMs += execution.nowMs() - start
-      } else {
-        const observation = await executeBrowserStep(
-          page,
-          step,
-          execution.operation
-        )
-        if (observation)
-          probe.observations.push({
-            ...observation,
-            id: randomUUID(),
+      const timing = {
+        stepIndex,
+        startOffsetMs: execution.nowMs() - videoStartedAt,
+        endOffsetMs: 0,
+      }
+      stepTimings.push(timing)
+      try {
+        if (step.action === 'capture') {
+          const start = execution.nowMs()
+          await captureFrames({
+            page,
+            step,
             stepIndex,
-            timestamp: execution.nowMs(),
+            artifactRoot: execution.artifactRoot,
+            operation: execution.operation,
+            nowMs: execution.nowMs,
+            images: probe.images,
+            maxDurationMs:
+              input.limits.maxCaptureDurationMs - captureDurationMs,
           })
+          captureDurationMs += execution.nowMs() - start
+        } else {
+          const observation = await executeBrowserStep(
+            page,
+            step,
+            execution.operation
+          )
+          if (observation)
+            probe.observations.push({
+              ...observation,
+              id: randomUUID(),
+              stepIndex,
+              timestamp: execution.nowMs(),
+            })
+        }
+      } finally {
+        timing.endOffsetMs = execution.nowMs() - videoStartedAt
       }
       if (probe.runtimeErrors.length) break
     }
@@ -107,6 +127,25 @@ export async function runBrowserProbe(input: {
     )
   } finally {
     execution.operation.signal.removeEventListener('abort', abort)
+    if (recording) {
+      try {
+        await recording.page.screencast.stop()
+        const { metadata } = await readProbeVideo({
+          browser: input.browser,
+          file: videoPath,
+          operation: execution.operation,
+          offsetsMs: [],
+        })
+        probe.video = {
+          path: videoPath,
+          startedAt: recording.startedAt,
+          ...metadata,
+          stepTimings,
+        }
+      } catch (error) {
+        probe.probeErrors.push(`Video recording: ${String(error)}`)
+      }
+    }
     try {
       if (tracing) await context.tracing.stop({ path: probe.trace })
       else probe.trace = ''

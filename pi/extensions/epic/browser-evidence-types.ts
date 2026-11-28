@@ -16,12 +16,22 @@ export interface ProbeObservation {
 
 export interface ProbeImage {
   id: string
-  stepIndex: number
+  stepIndex?: number
   timestamp: number
   width: number
   height: number
   selector?: string
   path: string
+  videoFrame?: { offsetMs: number; artifact: string }
+}
+
+export interface ProbeVideo {
+  path: string
+  startedAt: number
+  durationMs: number
+  width: number
+  height: number
+  stepTimings: { stepIndex: number; startOffsetMs: number; endOffsetMs: number }[]
 }
 
 export interface BrowserProbe {
@@ -40,6 +50,16 @@ export interface BrowserProbe {
   probeErrors: string[]
   artifact: string
   trace: string
+  video?: ProbeVideo
+}
+
+export function browserProbeArtifacts(probe: BrowserProbe): string[] {
+  return [...new Set([
+    probe.artifact,
+    ...probe.images.flatMap(image => [image.path, ...(image.videoFrame ? [image.videoFrame.artifact] : [])]),
+    ...(probe.trace ? [probe.trace] : []),
+    ...(probe.video ? [probe.video.path] : []),
+  ])]
 }
 
 export interface ConclusionObservation {

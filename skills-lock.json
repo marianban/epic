@@ -1,11 +1,25 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
+    "wallaby": {
+      "source": "wallabyjs/skills",
+      "commit": "89262b7ff3da0bd0c9d5909e4f0d1a4de69aee5a",
+      "sourceType": "github",
+      "skillPath": "skills/wallaby/SKILL.md",
+      "computedHash": "f62d15a2eeb981fabf4caadbddf646128a27b03be5bbdc8c4812684ce828078e"
+    },
+    "wallaby-cli": {
+      "source": "wallabyjs/skills",
+      "commit": "89262b7ff3da0bd0c9d5909e4f0d1a4de69aee5a",
+      "sourceType": "github",
+      "skillPath": "skills/wallaby-cli/SKILL.md",
+      "computedHash": "b78206b67599e3152dd677d4a9916d59c16385d33da5c0296907b8fad8d7b685"
+    },
     "xstate-v5": {
       "source": "statelyai/skills",
       "sourceType": "github",
       "skillPath": "skills/xstate-v5/SKILL.md",
-      "computedHash": "5395d58e38da39477cfa61d2b388777a88f021d16ec0f8d4ce6653b487d98fb3"
+      "computedHash": ""
     }
   }
 }

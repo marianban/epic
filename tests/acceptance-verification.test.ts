@@ -1306,7 +1306,7 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
   )
 })
 
-test('real browser: adaptive canvas images, held keys, timed frames and explicit conclusions', async t => {
+test('real browser: live canvas images, video frame extraction and explicit conclusions', async t => {
   const f = await fixture(t, 0)
   const port = await availablePort()
   await fs.writeFile(path.join(f.root, 'counter.html'), `
@@ -1332,16 +1332,20 @@ test('real browser: adaptive canvas images, held keys, timed frames and explicit
     try {
       verifierTools({ registerTool: tool => { tools.set(tool.name, tool as unknown as ToolDefinition) } } as ExtensionAPI)
       const verify = tools.get('browser_verify'), conclude = tools.get('browser_conclude')
-      assert.ok(verify && conclude)
+      const videoFrames = tools.get('browser_video_frames')
+      assert.ok(verify && conclude && videoFrames)
       const ctx = { model: { input: ['text', 'image'] } } as never
       const result = await verify.execute('probe', { obligationId: 'paddle', steps: [
         { action: 'observe', expression: 'window.x' },
         { action: 'capture', selector: 'canvas', count: 1, intervalMs: 0 },
+        { action: 'wait', durationMs: 200 },
         { action: 'key_down', key: 'ArrowRight' }, { action: 'wait', durationMs: 30 }, { action: 'key_up', key: 'ArrowRight' },
         { action: 'observe', expression: 'window.x' },
         { action: 'capture', selector: 'canvas', count: 2, intervalMs: 40 },
+        { action: 'wait', durationMs: 200 },
       ] } as never, operation.signal, undefined, ctx)
       const probe = result.details as BrowserProbe
+      assert.deepEqual(probe.probeErrors, [])
       assert.deepEqual(probe.observations.map(o => o.value), [20, 50])
       assert.equal(probe.images.length, 3)
       assert.ok(probe.images.every(i => i.width === 160 && i.height === 100 && i.selector === 'canvas'))
@@ -1351,6 +1355,26 @@ test('real browser: adaptive canvas images, held keys, timed frames and explicit
       assert.ok(images.every(i => Buffer.from(i.data, 'base64').subarray(1, 4).toString() === 'PNG'))
       assert.notEqual(images[0].data, images[1].data)
       assert.ok(!JSON.stringify(result.details).includes(images[0].data))
+      assert.ok(probe.video, JSON.stringify(probe.probeErrors))
+      assert.ok(probe.video.durationMs > 400)
+      assert.equal(probe.video.width, 1280)
+      assert.equal(probe.video.stepTimings.length, probe.steps.length)
+      const midpoint = ({ startOffsetMs, endOffsetMs }: typeof probe.video.stepTimings[number]) =>
+        Math.floor((startOffsetMs + endOffsetMs) / 2)
+      const before = midpoint(probe.video.stepTimings[2])
+      const after = midpoint(probe.video.stepTimings[8])
+      const extract = (probeId: string, offsetsMs: number[]) => videoFrames.execute(
+        'frames', { obligationId: 'paddle', probeId, offsetsMs } as never, operation.signal, undefined, ctx
+      )
+      await assert.rejects(extract('other-probe', [0]), /this obligation and invocation/)
+      await assert.rejects(extract(probe.id, [Math.ceil(probe.video.durationMs)]), /excluding/)
+      const extracted = await extract(probe.id, [after, before])
+      const videoImages = extracted.content.filter(c => c.type === 'image')
+      assert.equal(videoImages.length, 2)
+      assert.notEqual(videoImages[0].data, videoImages[1].data)
+      const recordedFrames = (extracted.details as BrowserProbe).images.filter(i => i.videoFrame)
+      assert.deepEqual(recordedFrames.map(i => i.videoFrame?.offsetMs), [before, after])
+      assert.ok(recordedFrames.every(i => i.width === 1280 && i.height === 720))
       // Repeating a probe repeats setup on a fresh page: the old x=50 is gone.
       const fresh = await verify.execute('fresh', { obligationId: 'paddle', steps: [
         { action: 'observe', expression: 'window.x' }, { action: 'capture', count: 1, intervalMs: 0 },
@@ -1362,16 +1386,17 @@ test('real browser: adaptive canvas images, held keys, timed frames and explicit
       // Images and measured motion belong to the earlier single execution, still available by evidence ID.
       const conclusion = await conclude.execute('conclude', {
         obligationId: 'paddle', outcome: 'pass', basis: 'motion',
-        evidenceIds: [...probe.observations.map(o => o.id), ...probe.images.map(i => i.id)],
+        evidenceIds: [...probe.observations.map(o => o.id), ...recordedFrames.map(i => i.id)],
         explanation: 'The real ArrowRight input moved x from 20 to 50, confirmed by the red paddle shifting right in the captured canvas.',
         temporalComparison: 'Before and after input on the same fresh page, x increased by 30 and the red paddle moved right.', limitations: [],
         observations: [
           ...probe.observations.map(o => ({ target: 'paddle', targetIdentity: 'red rectangle in canvas; window.x', evidenceId: o.id, property: 'x', value: `${o.value} canvas pixels` })),
-          ...probe.images.map((i, n) => ({ target: 'paddle', targetIdentity: 'red rectangle in canvas; window.x', evidenceId: i.id, property: 'x', value: `${n === 0 ? 20 : 50} canvas pixels` })),
+          ...recordedFrames.map((i, n) => ({ target: 'paddle', targetIdentity: 'red rectangle in canvas; window.x', evidenceId: i.id, property: 'x', value: `${n === 0 ? 20 : 50} canvas pixels` })),
         ],
         selfCheck: { alternativeExplanation: 'A different canvas object could move.', counterEvidence: 'The red paddle and its state coordinate both move from 20 to 50.', wouldPassIfBroken: false, reasoning: 'A stationary paddle would contradict both state and images.' },
       } as never, operation.signal, undefined, ctx)
       assert.equal((conclusion.details as AcceptanceEvidence).outcome, 'pass')
+      assert.ok((conclusion.details as AcceptanceEvidence).attachments?.includes(probe.video.path))
     } finally {
       if (oldUrl === undefined) delete process.env.PI_EPIC_BROWSER_URL
       else process.env.PI_EPIC_BROWSER_URL = oldUrl
@@ -1383,7 +1408,10 @@ test('real browser: adaptive canvas images, held keys, timed frames and explicit
   const record = await f.store.read()
   assert.equal(record.report?.readiness, 'verified', JSON.stringify(record.report?.problems))
   assert.equal(record.cycles[0].probes?.length, 2)
-  assert.match(reviewReportMarkdown(record.report as NonNullable<typeof record.report>, '/run/reviews/acceptance.md'), /Temporal comparison/)
+  const report = reviewReportMarkdown(record.report as NonNullable<typeof record.report>, '/run/reviews/acceptance.md')
+  assert.match(report, /Temporal comparison/)
+  assert.match(report, /Watch recording \(WebM\)/)
+  assert.match(report, /in the recording \(cited\)/)
 })
 
 test('real browser: game mouse controls and simultaneous held keys deliver real input', async t => {

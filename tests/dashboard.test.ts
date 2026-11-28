@@ -47,6 +47,55 @@ function boundary(stage: EpicBoundaryView['stage']): EpicBoundaryView {
   }
 }
 
+test('agent time excludes an open journal start newer than the refresh timestamp', () => {
+  const state: EpicDomainState = {
+    ...domain(),
+    tasks: [{
+      id: 'task-1',
+      title: 'Ship it',
+      objective: 'Implement the task.',
+      files: { context: [], expectedChanges: [] },
+      implementation: [],
+      acceptanceCriteria: [],
+      verification: [],
+      manualReviewSteps: [],
+      risks: [],
+      requiredChecks: [],
+      deferredChecks: [],
+      reason: 'First task',
+    }],
+  }
+  const events: EpicEvent[] = [{
+    id: 'start',
+    epicId: 'run',
+    type: 'agent_started',
+    stage: 'planning_acceptance',
+    timestamp: '2026-01-01T01:00:00.001Z',
+    payload: {
+      invocationId: 'verification-plan',
+      role: 'verification-planner',
+      action: 'acceptance scenario planning',
+      taskId: 'task-1',
+    },
+  }]
+  const project = (now: string) => projectDashboardState({
+    domain: state,
+    metadata,
+    boundary: boundary('planning_acceptance'),
+    events,
+    agentProfiles: [],
+    now,
+  })
+
+  const concurrent = project('2026-01-01T01:00:00.000Z')
+  assert.equal(concurrent.epic.agentTimeMs, 0)
+  assert.equal(concurrent.currentTask?.agentTimeMs, 0)
+
+  const nextRefresh = project('2026-01-01T01:00:01.001Z')
+  assert.equal(nextRefresh.epic.agentTimeMs, 1_000)
+  assert.equal(nextRefresh.currentTask?.agentTimeMs, 1_000)
+})
+
 test('epic and pipeline share token accounting and completeness', () => {
   const cases = [
     { usages: [undefined], expected: undefined },

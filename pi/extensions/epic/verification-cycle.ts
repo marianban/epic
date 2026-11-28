@@ -14,6 +14,7 @@ import type { VerificationStore } from './verification-store.ts'
 import { validateAcceptanceEvidence } from './acceptance-validation.ts'
 import { BrowserExecution } from './browser-execution.ts'
 import { openBrowserBridge } from './browser-bridge.ts'
+import { browserProbeArtifacts } from './browser-evidence-types.ts'
 import { verifyCommand } from './verification-command.ts'
 import { persistImmutableJsonArtifact } from './persistence.ts'
 import { hasBlockedPrerequisites } from './verification-schedule.ts'
@@ -240,11 +241,7 @@ export async function executeVerificationCycle(
                   cycle.evidence.push(evidence)
                 }
                 cycle.artifacts.push(
-                  ...probes.flatMap((p) => [
-                    p.artifact,
-                    ...p.images.map((i) => i.path),
-                    ...(p.trace ? [p.trace] : []),
-                  ])
+                  ...probes.flatMap(browserProbeArtifacts)
                 )
                 cycle.artifacts.push(
                   ...bridge.evidence.flatMap((e) => e.artifacts)
