@@ -519,11 +519,12 @@ test('review Markdown links resolve after moving the run, including escaped file
   assert.ok(report?.cycle)
   const runRoot = path.join(f.root, 'run with spaces')
   const reportPath = path.join(runRoot, 'reviews', 'acceptance.md')
-  const targets = ['conclusion.json', 'probe.json', 'frame (#1).png', 'trace.zip']
+  const targets = ['conclusion.json', 'probe.json', 'frame (#1).png', 'trace.zip', 'recording (#1).webm']
     .map(name => path.join(runRoot, 'artifacts', name))
   report.criteria[0].evidence = [{
     obligationId: 'visual', criterionId: 'T1:AC1', expected: 'Visible', actual: 'Visible',
     outcome: 'pass', method: 'agent_browser', artifacts: [targets[0]],
+    attachments: [...targets.slice(1), targets[4]],
     identity: report.identity, attempt: 1,
   }]
   report.cycle.probes = [{
@@ -536,8 +537,9 @@ test('review Markdown links resolve after moving the run, including escaped file
   report.history = [{ ...report.cycle, artifacts: targets }]
   const markdown = reviewReportMarkdown(report, reportPath)
   const links = [...markdown.matchAll(/\[[^\]]*\]\(([^)]+)\)/g)].map(match => match[1])
-  assert.equal(links.length, 7)
+  assert.equal(links.length, 9)
   assert.match(markdown, /frame%20%28%231%29\.png/)
+  assert.ok(markdown.includes('[evidence](../artifacts/conclusion.json) [Watch recording (WebM)](../artifacts/recording%20%28%231%29.webm)\n'))
   assert.ok(links.every(link => link.startsWith('../artifacts/')))
   assert.deepEqual(new Set(links.map(link => path.resolve(path.dirname(reportPath), decodeURIComponent(link)))), new Set(targets))
   const movedRoot = path.join(f.root, 'moved run')

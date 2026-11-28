@@ -201,10 +201,14 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     '',
     ...report.criteria.flatMap((c) => [
       `- **${c.id}: ${c.status}** — ${c.text}`,
-      ...c.evidence.map(
-        (e) =>
-          `  - ${e.obligationId}: ${e.outcome}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${e.artifacts.map((p) => artifactLink('evidence', p)).join(' ')}`
-      ),
+      ...c.evidence.map((e) => {
+        const links = e.artifacts.map(p => artifactLink('evidence', p))
+        for (const attachment of new Set(e.attachments)) {
+          if (path.extname(attachment) === '.webm')
+            links.push(artifactLink('Watch recording (WebM)', attachment))
+        }
+        return `  - ${e.obligationId}: ${e.outcome}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`
+      }),
       ...c.evidence.flatMap((e) => e.suspectedFailure ? [
         `  - Suspected failure: ${e.suspectedFailure.contradiction}`,
         `  - Uncertainty: ${e.suspectedFailure.uncertainty}`,
