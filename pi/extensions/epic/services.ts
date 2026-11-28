@@ -66,7 +66,6 @@ import {
   taskPlannerTask,
   taskReviewTask,
 } from './prompts.ts'
-import { applyPrerequisites, discoverPrerequisites } from './prerequisites.ts'
 import { validateReviewResult } from './review-validation.ts'
 import { runAgentActor } from './machines/actors.ts'
 import { finishAgentRun, startAgentRun } from './agent-activity.ts'
@@ -108,7 +107,6 @@ export interface EpicServices {
   ctx: ExtensionContext
   now(): string
   notify(message: string, level?: 'info' | 'warning' | 'error'): void
-  classify(state: EpicDomainState): EpicDomainState
   scout(
     state: EpicDomainState,
     questions?: string[]
@@ -119,12 +117,10 @@ export interface EpicServices {
   ): Promise<{ state: EpicDomainState; result: string | PlannerContextRequest }>
   approvePlan(state: EpicDomainState): Promise<EpicDomainState>
   reviewPlan(
-    state: EpicDomainState,
-    force: boolean
+    state: EpicDomainState
   ): Promise<{ state: EpicDomainState; revised: boolean }>
   decompose(state: EpicDomainState): Promise<EpicDomainState>
-  prerequisites(state: EpicDomainState): Promise<EpicDomainState>
-  preparePrerequisites(state: EpicDomainState): Promise<EpicDomainState>
+  checkpointPlan(state: EpicDomainState): Promise<EpicDomainState>
   prepareVerification(state: EpicDomainState): Promise<EpicDomainState>
   verifyTask(
     state: EpicDomainState,
@@ -172,7 +168,7 @@ export interface EpicServices {
     state: EpicDomainState,
     recovery: RecoveryDiagnostics
   ): Promise<EpicDomainState>
-  approveRecovery(
+  resumeRecovery(
     state: EpicDomainState,
     recovery: RecoveryDiagnostics
   ): Promise<EpicDomainState>
@@ -513,14 +509,6 @@ export function createEpicServices(
     ctx,
     now: () => clock.now(),
     notify,
-    classify: (state) => ({
-      ...state,
-      epicComplexity: state.epic.toLowerCase().includes('migration')
-        ? 'complex'
-        : state.epic.length < 140
-          ? 'simple'
-          : 'moderate',
-    }),
     async scout(state, questions = []) {
       const next = { ...state, scoutRound: state.scoutRound + 1 }
       const run = await runRole(
@@ -566,9 +554,7 @@ export function createEpicServices(
     async approvePlan(state) {
       const plan = await fs.readFile(state.planPath, 'utf8')
       if (extractReviewInstructions(plan).length)
-        throw new Error(
-          'plan.md still contains unresolved R: comments. Run /plan-review first.'
-        )
+        throw new Error('plan.md still contains unresolved R: comments.')
       const validation = validatePlanForApproval(plan)
       if (!validation.valid)
         throw new Error(`Cannot approve plan: ${validation.errors.join(' ')}`)
@@ -590,10 +576,10 @@ export function createEpicServices(
       )
       return next
     },
-    async reviewPlan(state, force) {
+    async reviewPlan(state) {
       const current = await fs.readFile(state.planPath, 'utf8')
       const instructions = extractReviewInstructions(current)
-      if (!force && instructions.length === 0)
+      if (instructions.length === 0)
         return {
           state,
           revised: false,
@@ -718,43 +704,23 @@ export function createEpicServices(
       )
       return next
     },
-    async prerequisites(state) {
+    async checkpointPlan(state) {
       if (!state.planApproved)
-        throw new Error(
-          'Cannot inspect prerequisites before the plan is approved.'
-        )
+        throw new Error('Cannot checkpoint a plan before it is approved.')
       if (!state.tasks || state.tasks.length === 0)
-        throw new Error(
-          'Cannot inspect prerequisites before tasks are decomposed.'
-        )
+        throw new Error('Cannot checkpoint a plan before tasks are decomposed.')
       await assertGitPreflight(state.repositoryRoot)
       await bootstrapEpicGitignore(state.repositoryRoot)
-      const next = {
-        ...state,
-        prerequisites: await discoverPrerequisites(state.repositoryRoot),
-      }
-      if (!next.checkpoint) {
-        const checkpoint = await createCheckpoint(
-          next.repositoryRoot,
-          next,
-          'plan',
-          0,
-          []
-        )
-        next.checkpoint = { kind: 'plan', ordinal: 0, ...checkpoint }
-      }
-      return next
-    },
-    async preparePrerequisites(state) {
-      await applyPrerequisites(
+      if (state.checkpoint) return state
+
+      const checkpoint = await createCheckpoint(
         state.repositoryRoot,
-        state.prerequisites ?? [],
-        configuration.commandTimeoutMs
+        state,
+        'plan',
+        0,
+        []
       )
-      return {
-        ...state,
-        prerequisitesApprovedAt: clock.now(),
-      }
+      return { ...state, checkpoint: { kind: 'plan', ordinal: 0, ...checkpoint } }
     },
     async prepareVerification(state) {
       const store = new VerificationStore(taskVerificationPath(state), clock)
@@ -1130,7 +1096,7 @@ export function createEpicServices(
       const instructions = extractReviewInstructions(markdown)
       if (!instructions.length)
         throw new Error(
-          'Add R: findings to the current task artifact before running /task-review.'
+          'Task revision requires R: findings in the current task artifact.'
         )
       const run = await runRole(
         state,
@@ -1271,7 +1237,7 @@ export function createEpicServices(
       )
       return { ...state, failureReason: recovery.reason }
     },
-    async approveRecovery(state, recovery) {
+    async resumeRecovery(state, recovery) {
       const next = { ...state }
       if (recovery.candidateHeadSha) {
         const status = await inspectApplicationWorktree(state.repositoryRoot)
@@ -1293,7 +1259,7 @@ export function createEpicServices(
         next,
         getBoundary().stage,
         clock.now(),
-        'epic_recovery_approved',
+        'epic_recovery_resumed',
         {
           operation: recovery.operation,
           action: recovery.action,

@@ -24,13 +24,13 @@ const continueAction: DashboardAction = {
   kind: 'primary',
   command: '/continue',
 }
-const exitAction: DashboardAction = {
-  id: 'exit',
-  label: 'Exit',
+const resumeAction: DashboardAction = {
+  id: 'resume',
+  label: 'Resume',
   kind: 'secondary',
-  command: '/epic-exit',
+  command: '/epic-resume',
 }
-const actions: readonly DashboardAction[] = [continueAction, exitAction]
+const actions: readonly DashboardAction[] = [continueAction, resumeAction]
 
 function request(
   overrides: Partial<DashboardActionRequest> = {}
@@ -172,11 +172,11 @@ test('navigates with wrapping in both directions', () => {
   assert.equal(component.getFocusedActionId(), 'continue')
 
   component.handleInput('\t')
-  assert.equal(component.getFocusedActionId(), 'exit')
+  assert.equal(component.getFocusedActionId(), 'resume')
   component.handleInput('\x1b[C')
   assert.equal(component.getFocusedActionId(), 'continue')
   component.handleInput('\x1b[Z')
-  assert.equal(component.getFocusedActionId(), 'exit')
+  assert.equal(component.getFocusedActionId(), 'resume')
   component.handleInput('\x1b[D')
   assert.equal(component.getFocusedActionId(), 'continue')
 })
@@ -203,8 +203,8 @@ test('preserves focus by action id and falls back when removed', () => {
     () => undefined
   )
   component.handleInput('\t')
-  component.setState(request({ actions: [exitAction, continueAction] }))
-  assert.equal(component.getFocusedActionId(), 'exit')
+  component.setState(request({ actions: [resumeAction, continueAction] }))
+  assert.equal(component.getFocusedActionId(), 'resume')
 
   component.setState(request({ actions: [continueAction] }))
   assert.equal(component.getFocusedActionId(), 'continue')

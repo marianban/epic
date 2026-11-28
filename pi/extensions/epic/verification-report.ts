@@ -276,7 +276,7 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
       : report.readiness === 'needs_manual_confirmation' && !hasLikelyFailure(report)
         ? ['Verification has unresolved evidence, with no actionable failure recorded. Review it manually.']
         : []),
-    'If a manual check reveals incorrect behavior, mark it failed in the dashboard and record an observation to request fixes. To review later, use /epic-exit to hide the dashboard; the task remains awaiting review.',
+    'If a manual check reveals incorrect behavior, mark it failed in the dashboard and record an observation to request fixes.',
     '',
   ].join('\n')
 }

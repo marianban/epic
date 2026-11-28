@@ -1,6 +1,7 @@
+import type { EPIC_MACHINE_VERSION, EPIC_SCHEMA_VERSION } from './persistence-version.ts'
+
 export type EpicStage =
   | 'idle'
-  | 'classifying'
   | 'scouting'
   | 'planning'
   | 'awaiting_plan_review'
@@ -10,9 +11,7 @@ export type EpicStage =
   | 'awaiting_task_approval'
   | 'awaiting_task_review'
   | 'revising_task'
-  | 'checking_prerequisites'
-  | 'awaiting_prerequisite_approval'
-  | 'preparing_prerequisites'
+  | 'checkpointing_plan'
   | 'implementing'
   | 'running_fast_checks'
   | 'repairing_fast_checks'
@@ -33,7 +32,6 @@ export type EpicStage =
   | 'completed'
   | 'failed'
 
-export type EpicComplexity = 'simple' | 'moderate' | 'complex'
 export type AgentRole =
   | 'scout'
   | 'planner'
@@ -47,11 +45,10 @@ export type AgentRole =
   | 'reviewer'
 export type PendingHumanAction =
   | 'approve_plan'
-  | 'approve_prerequisites'
   | 'review_task'
   | 'approve_task'
   | 'resolve_escalation'
-  | 'approve_recovery'
+  | 'resume_recovery'
   | 'retry_acceptance_planning'
 export type CheckSuiteName = 'fast' | 'full' | 'final'
 export type Severity = 'error' | 'warning' | 'info'
@@ -61,7 +58,6 @@ export interface EpicDomainState {
   epicId: string
   epic: string
   repositoryRoot: string
-  epicComplexity: EpicComplexity
   scoutRound: number
   maxScoutRounds: number
   scoutReportPath?: string
@@ -75,8 +71,6 @@ export interface EpicDomainState {
   currentTaskIndex: number
   taskApproved: boolean
   taskApprovedAt?: string
-  prerequisites?: Prerequisite[]
-  prerequisitesApprovedAt?: string
   implementationAttempt: number
   maxRepairsPerItem: number
   maxAcceptancePlanRepairs: number
@@ -128,14 +122,12 @@ export interface TaskFailureDiagnostics {
 }
 
 export type RecoveryOperation =
-  | 'classify'
   | 'scout'
   | 'plan'
   | 'review-plan'
   | 'approve-plan'
   | 'decompose'
-  | 'check-prerequisites'
-  | 'prepare-prerequisites'
+  | 'checkpoint-plan'
   | 'task-execution'
   | 'checkpoint-task'
   | 'final-verification'
@@ -174,8 +166,8 @@ export interface EpicTimer {
 }
 
 export interface PersistedEpicEnvelope extends EpicRunMetadata {
-  schemaVersion: 13
-  machineVersion: 14
+  schemaVersion: typeof EPIC_SCHEMA_VERSION
+  machineVersion: typeof EPIC_MACHINE_VERSION
   snapshot: unknown
 }
 
@@ -250,13 +242,6 @@ export interface BrowserSmokeResult {
   screenshotPath?: string
   findings: Finding[]
   server: DevServerDiagnostics
-}
-
-export interface Prerequisite {
-  kind: 'git' | 'node_dependencies'
-  command:
-    'git init' | 'npm ci' | 'npm install' | 'pnpm install' | 'yarn install'
-  reason: string
 }
 
 export interface PlanReviewInstruction {

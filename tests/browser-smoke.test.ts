@@ -13,7 +13,6 @@ function input(signal?: AbortSignal): BrowserSmokeInput {
       epicId: 'run-1',
       epic: 'Browser smoke',
       repositoryRoot: '/repo',
-      epicComplexity: 'moderate',
       scoutRound: 0,
       maxScoutRounds: 3,
       planPath: '/repo/plan.md',

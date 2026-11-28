@@ -127,7 +127,7 @@ test('pipeline selection survives refresh without reloading composition', async 
   created.widget.dispose()
 })
 
-test('action-required focus owns input and no-active refresh clears Pipeline', async () => {
+test('only actionable checkpoints hold focus and no-active refresh clears Pipeline', async (t) => {
   let current: DashboardState | undefined = dashboard({
     id: 'checkpoint',
     severity: 'warning',
@@ -136,6 +136,7 @@ test('action-required focus owns input and no-active refresh clears Pipeline', a
     actions: [{ id: 'continue', label: 'Continue' }],
   })
   const created = createWidget(async () => current)
+  t.after(() => created.widget.dispose())
   await new Promise<void>((resolve) => setImmediate(resolve))
   const before = created.widget.render(120).join('\n')
   assert.match(before, /Final verification pending/)
@@ -144,14 +145,28 @@ test('action-required focus owns input and no-active refresh clears Pipeline', a
   assert.ok(before.indexOf('PIPELINE') < before.indexOf('CHECKPOINT'))
   const result = created.input('\t')
   assert.equal(result?.consume, true)
-  assert.match(created.widget.render(120).join('\n'), /CHECKPOINT/)
+  assert.equal(created.input('\t')?.consume, true)
+  assert.equal(created.widget.render(120).join('\n'), before)
+
+  current = dashboard({
+    id: 'failure',
+    severity: 'critical',
+    title: 'Epic failed',
+    actions: [],
+  })
+  await created.widget.refresh()
+  assert.equal(created.input('\r'), undefined)
+  assert.equal(created.input('\t')?.consume, true)
+  assert.equal(created.input('\t')?.consume, true)
+  const failed = created.widget.render(120).join('\n')
+  assert.match(failed, /Epic failed/)
+  assert.match(failed, /Provider.*Roles/)
 
   current = undefined
   await created.widget.refresh()
   assert.match(created.widget.render(80).join('\n'), /No active epic\./)
   assert.doesNotMatch(created.widget.render(80).join('\n'), /PIPELINE/)
   assert.equal(created.input('\t'), undefined)
-  created.widget.dispose()
 })
 
 function wheel(delta: number): TuiMouseEvent {

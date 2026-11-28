@@ -36,7 +36,6 @@ export type EpicStatusActionExecutor = (
 
 export interface EpicStatusWidgetLifecycle {
   show(ctx: ExtensionContext): void
-  hide(ctx: ExtensionContext): void
 }
 
 export class EpicStatusWidget implements Component {
@@ -226,6 +225,7 @@ export class EpicStatusWidget implements Component {
 
       this.errorMessage = undefined
       this.notifiedError = undefined
+      const hasCheckpointActions = Boolean(next?.actionRequired?.actions.length)
       if (next === undefined) {
         this.stats = undefined
         this.actionRequired?.setFocused(false)
@@ -241,17 +241,17 @@ export class EpicStatusWidget implements Component {
           this.theme,
           this.executeAction
         )
-        this.actionRequired.setFocused(next.actionRequired !== undefined)
+        this.actionRequired.setFocused(hasCheckpointActions)
         this.currentTask = new CurrentTask(next.currentTask, this.theme)
         this.pipeline = new Pipeline(next.pipeline, this.theme)
         this.currentTask.setFocused(
-          next.actionRequired === undefined && next.currentTask !== undefined
+          !hasCheckpointActions && next.currentTask !== undefined
         )
       } else {
         const hadCheckpoint = this.actionRequired?.focused === true
         const hadCurrentFocus = this.currentTask?.focused === true
         const hadPipelineFocus = this.pipeline?.focused === true
-        if (!hadCheckpoint && next.actionRequired !== undefined) {
+        if (!hadCheckpoint && hasCheckpointActions) {
           this.viewport.revealFocusedControl()
         }
         this.stats.setState(next)
@@ -264,7 +264,7 @@ export class EpicStatusWidget implements Component {
         } else {
           this.actionRequired.setState(next.actionRequired)
         }
-        this.actionRequired.setFocused(next.actionRequired !== undefined)
+        this.actionRequired.setFocused(hasCheckpointActions)
         if (this.currentTask === undefined) {
           this.currentTask = new CurrentTask(next.currentTask, this.theme)
         } else {
@@ -275,7 +275,7 @@ export class EpicStatusWidget implements Component {
         } else {
           this.pipeline.setState(next.pipeline)
         }
-        if (next.actionRequired !== undefined) {
+        if (hasCheckpointActions) {
           this.currentTask.setFocused(false)
           this.pipeline.setFocused(false)
         } else if (hadCheckpoint) {
@@ -364,5 +364,5 @@ export function registerEpicStatusWidget(
     hide(ctx)
   })
 
-  return { show, hide }
+  return { show }
 }

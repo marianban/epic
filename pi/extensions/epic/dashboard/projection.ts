@@ -44,7 +44,6 @@ const STAGE_STATUS: Record<EpicStage, EpicDashboardStatus> = {
   verifying_acceptance: 'in-progress',
   finalizing_report: 'in-progress',
   idle: 'in-progress',
-  classifying: 'in-progress',
   scouting: 'in-progress',
   planning: 'in-progress',
   awaiting_plan_review: 'review',
@@ -54,9 +53,7 @@ const STAGE_STATUS: Record<EpicStage, EpicDashboardStatus> = {
   awaiting_task_approval: 'review',
   awaiting_task_review: 'review',
   revising_task: 'refinement',
-  checking_prerequisites: 'decomposed',
-  awaiting_prerequisite_approval: 'review',
-  preparing_prerequisites: 'decomposed',
+  checkpointing_plan: 'decomposed',
   implementing: 'in-progress',
   running_fast_checks: 'in-progress',
   repairing_fast_checks: 'in-progress',
@@ -136,29 +133,23 @@ function action(
   return { id, label, command: slashCommand(command), kind }
 }
 
-function planActions(): readonly DashboardAction[] {
-  return [
-    action(
-      EPIC_COMMANDS.approvePlan,
-      'Continue',
-      EPIC_COMMANDS.approvePlan,
-      'primary'
-    ),
-    action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
-  ]
-}
+export const CONTINUE_PLAN_ACTION = {
+  id: 'continue-plan',
+  label: 'Continue',
+  kind: 'primary',
+} as const satisfies DashboardAction
 
-function taskActions(): readonly DashboardAction[] {
-  return [
-    action(
-      EPIC_COMMANDS.approveTask,
-      'Continue',
-      EPIC_COMMANDS.approveTask,
-      'primary'
-    ),
-    action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
-  ]
-}
+export const CONTINUE_TASK_REVIEW_ACTION = {
+  id: 'continue-task-review',
+  label: 'Continue',
+  kind: 'primary',
+} as const satisfies DashboardAction
+
+export const APPROVE_TASK_RESULTS_ACTION = {
+  id: 'approve-task-results',
+  label: 'Continue',
+  kind: 'primary',
+} as const satisfies DashboardAction
 
 function linkedFile(filePath: string, label: string): string {
   return hyperlink(label, pathToFileURL(filePath).toString())
@@ -175,7 +166,7 @@ function taskMessage(state: DashboardRunState): string {
     currentTaskArtifactPath(state),
     `task-${String(state.currentTaskIndex + 1).padStart(3, '0')}.md`
   )
-  return `${task} is ready. Comments marked with R: will be refined.`
+  return `${task} is ready. Choose Continue to revise the task if it contains R: comments or approve it when there are none.`
 }
 
 function taskReviewMessage(
@@ -229,35 +220,13 @@ function actionRequired(
 
   switch (state.stage) {
     case 'awaiting_plan_review':
-      return {
-        id: 'plan-action-required',
-        severity: 'warning',
-        title: 'Plan is ready',
-        message: planMessage(state),
-        actions: planActions(),
-      }
     case 'awaiting_plan_approval':
       return {
         id: 'plan-action-required',
         severity: 'warning',
         title: 'Plan is ready',
         message: planMessage(state),
-        actions: planActions(),
-      }
-    case 'awaiting_prerequisite_approval':
-      return {
-        id: 'prerequisite-approval-required',
-        severity: 'warning',
-        title: 'Repository prerequisites require approval',
-        actions: [
-          action(
-            EPIC_COMMANDS.approvePrerequisites,
-            'Approve prerequisites',
-            EPIC_COMMANDS.approvePrerequisites,
-            'primary'
-          ),
-          action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
-        ],
+        actions: [CONTINUE_PLAN_ACTION],
       }
     case 'awaiting_task_approval':
       return {
@@ -265,7 +234,7 @@ function actionRequired(
         severity: 'warning',
         title: 'Task is ready',
         message: taskMessage(state),
-        actions: taskActions(),
+        actions: [CONTINUE_TASK_REVIEW_ACTION],
       }
     case 'acceptance_planning_failed':
       return {
@@ -275,7 +244,6 @@ function actionRequired(
         message: state.failureReason ?? boundaryFailureReason,
         actions: [
           action(EPIC_COMMANDS.resume, 'Retry acceptance planning', EPIC_COMMANDS.resume, 'primary'),
-          action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
         ],
       }
     case 'awaiting_task_review':
@@ -289,7 +257,6 @@ function actionRequired(
         const reviewActions: DashboardAction[] | undefined = manualReview && verificationRecord?.report ? [
           { id: 'manual-review-submit', label: manualReviewSubmission(verificationRecord).label, kind: 'primary', manualReview, disabled: manualReviewSubmission(verificationRecord).kind === 'incomplete' },
           { id: 'manual-review-history', label: 'Review history', manualReview },
-          action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
         ] : undefined
         return {
           id: 'task-action-required',
@@ -307,7 +274,7 @@ function actionRequired(
           verificationReportLink: state.lastVerificationReportPath
             ? linkedFile(state.lastVerificationReportPath.replace(/\.json$/, '.md'), 'Verification report')
             : undefined,
-          actions: reviewActions ?? (readiness === 'verified' ? taskActions() : [action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary')]),
+          actions: reviewActions ?? (readiness === 'verified' ? [APPROVE_TASK_RESULTS_ACTION] : []),
         }
       }
     case 'escalating': {
@@ -330,7 +297,6 @@ function actionRequired(
             EPIC_COMMANDS.resume,
             'primary'
           ),
-          action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
         ],
       }
     }
@@ -340,18 +306,17 @@ function actionRequired(
         ? ` Changed paths: ${recovery.changedPaths.map(({ path, kind }) => `${kind} ${path}`).join(', ')}.`
         : ''
       const label = recovery.action === 'adopt-head'
-        ? 'Approve new HEAD & retry'
+        ? 'Adopt new HEAD & retry'
         : recovery.requiresRevalidation
           ? 'Adopt changes & revalidate'
-          : 'Approve retry'
+          : 'Retry'
       return {
         id: 'epic-recovery',
         severity: 'critical',
-        title: 'Epic recovery requires approval',
+        title: 'Epic paused for recovery',
         message: `${recovery.reason}${paths}`,
         actions: [
-          action(EPIC_COMMANDS.approveRecovery, label, EPIC_COMMANDS.approveRecovery, 'primary'),
-          action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
+          action(EPIC_COMMANDS.resume, label, EPIC_COMMANDS.resume, 'primary'),
         ],
       }
     }
@@ -361,9 +326,7 @@ function actionRequired(
         severity: 'critical',
         title: 'Epic failed',
         message: state.failureReason ?? 'The epic stopped because of an unrecoverable failure.',
-        actions: [
-          action(EPIC_COMMANDS.exit, 'Exit', EPIC_COMMANDS.exit, 'secondary'),
-        ],
+        actions: [],
       }
     default:
       return undefined

@@ -19,7 +19,6 @@ test('dashboard reads stage from the persisted actor snapshot', async () => {
     epicId: 'run',
     epic: 'Test',
     repositoryRoot: root,
-    epicComplexity: 'simple',
     scoutRound: 0,
     maxScoutRounds: 1,
     planPath: path.join(root, '.pi', 'epics', 'runs', 'run', 'plan.md'),
@@ -40,14 +39,12 @@ test('dashboard reads stage from the persisted actor snapshot', async () => {
     ctx: {} as never,
     now: () => '2026-01-01T00:00:00.000Z',
     notify: () => undefined,
-    classify: (s) => s,
     scout: unavailable,
     plan: unavailable,
     approvePlan: unavailable,
     reviewPlan: unavailable,
     decompose: unavailable,
-    prerequisites: unavailable,
-    preparePrerequisites: unavailable,
+    checkpointPlan: unavailable,
     prepareVerification: unavailable,
     verifyTask: unavailable,
     finalizeTask: unavailable,
@@ -60,15 +57,15 @@ test('dashboard reads stage from the persisted actor snapshot', async () => {
     reviseTask: unavailable,
     checkpointTask: unavailable,
     recordRecovery: unavailable,
-    approveRecovery: unavailable,
+    resumeRecovery: unavailable,
   }
   const actor = createActor(createEpicMachine(services), {
     input: { state: domain },
   })
   actor.start()
   await saveState(domain, {
-    schemaVersion: 13,
-    machineVersion: 14,
+    schemaVersion: 14,
+    machineVersion: 15,
     epicId: 'run',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:01.000Z',
@@ -76,7 +73,7 @@ test('dashboard reads stage from the persisted actor snapshot', async () => {
   })
   await appendEvent(
     domain,
-    'classifying',
+    'planning',
     '2026-01-01T00:00:01.000Z',
     'agent_started',
     {

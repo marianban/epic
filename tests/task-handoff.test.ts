@@ -49,7 +49,6 @@ function domain(root: string, taskIndex: number): EpicDomainState {
     epicId: 'game-run',
     epic: 'Build Arkanoid.',
     repositoryRoot: root,
-    epicComplexity: 'moderate',
     scoutRound: 1,
     maxScoutRounds: 3,
     planPath: path.join(root, 'plan.md'),

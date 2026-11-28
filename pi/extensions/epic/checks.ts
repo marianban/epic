@@ -12,7 +12,7 @@ import type {
   EpicDomainState,
   ResolvedEpicConfiguration,
 } from './types.ts'
-import { packageInstallCommand } from './prerequisites.ts'
+import { packageInstallCommand } from './package-install-command.ts'
 import { assertRepositoryPath, redactSecrets } from './tools.ts'
 import { normalizeFindings } from './check-findings.ts'
 import { summarizeCheck } from './verification-summary.ts'

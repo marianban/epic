@@ -34,7 +34,6 @@ function domain(repositoryRoot: string): EpicDomainState {
     epicId: 'run-1',
     epic: 'Recovery test',
     repositoryRoot,
-    epicComplexity: 'simple',
     scoutRound: 0,
     maxScoutRounds: 3,
     planPath: path.join(

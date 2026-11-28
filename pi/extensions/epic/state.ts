@@ -14,7 +14,6 @@ export function createEpicState(
       epicId,
       epic,
       repositoryRoot,
-      epicComplexity: 'moderate',
       scoutRound: 0,
       maxScoutRounds: configuration.maxScoutRounds,
       planPath: path.join(

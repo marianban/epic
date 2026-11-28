@@ -4,15 +4,12 @@ import type {
   ExtensionContext,
 } from '@earendil-works/pi-coding-agent'
 import {
-  approvePlan,
+  continuePlanReview,
   resumeEpic,
-  reviewPlan,
   startEpic,
   epicStatus,
-  approvePrerequisites,
-  approveTask,
-  reviseTask,
-  approveRecovery,
+  continueTaskReview,
+  submitTaskDecision,
 } from './epic.ts'
 import {
   EPIC_STATUS_REFRESH_INTERVAL_MS,
@@ -20,6 +17,11 @@ import {
   registerEpicStatusWidget,
 } from './dashboard/widget-lifecycle.ts'
 import { EPIC_COMMANDS } from './commands.ts'
+import {
+  APPROVE_TASK_RESULTS_ACTION,
+  CONTINUE_PLAN_ACTION,
+  CONTINUE_TASK_REVIEW_ACTION,
+} from './dashboard/projection.ts'
 import type { DashboardAction } from './dashboard/types.ts'
 
 export async function executeEpicDashboardAction(
@@ -33,24 +35,18 @@ export async function executeEpicDashboardAction(
     return
   }
   switch (action.id) {
-    case EPIC_COMMANDS.approvePlan:
-      await approvePlan(ctx)
+    case CONTINUE_PLAN_ACTION.id:
+      await continuePlanReview(ctx)
       return
-    case EPIC_COMMANDS.approvePrerequisites:
-      await approvePrerequisites(ctx)
+    case CONTINUE_TASK_REVIEW_ACTION.id:
+      await continueTaskReview(ctx)
       return
-    case EPIC_COMMANDS.approveTask:
-      await approveTask(ctx)
+    case APPROVE_TASK_RESULTS_ACTION.id:
+      await submitTaskDecision(ctx, { kind: 'approve' })
       return
     case EPIC_COMMANDS.resume:
       await resumeEpic(ctx)
       lifecycle.show(ctx)
-      return
-    case EPIC_COMMANDS.approveRecovery:
-      await approveRecovery(ctx)
-      return
-    case EPIC_COMMANDS.exit:
-      lifecycle.hide(ctx)
       return
     default:
       throw new Error(`Unsupported dashboard action: ${action.id}`)
@@ -78,39 +74,5 @@ export default function epicExtension(pi: ExtensionAPI): void {
       await resumeEpic(ctx)
       widgetLifecycle.show(ctx)
     },
-  })
-  pi.registerCommand(EPIC_COMMANDS.approveRecovery, {
-    description: 'Approve the proposed recovery and continue the epic',
-    handler: async (_args, ctx) => approveRecovery(ctx),
-  })
-  pi.registerCommand(EPIC_COMMANDS.approvePrerequisites, {
-    description: 'Approve and apply detected repository prerequisites',
-    handler: async (_args, ctx) => approvePrerequisites(ctx),
-  })
-  pi.registerCommand(EPIC_COMMANDS.exit, {
-    description: 'Hide the Epic widgets without changing Epic state',
-    handler: async (_args, ctx) => {
-      widgetLifecycle.hide(ctx)
-    },
-  })
-  pi.registerCommand(EPIC_COMMANDS.approveTask, {
-    description: 'Continue task planning review, or approve only after automated and manual review pass',
-    handler: async (_args, ctx) => approveTask(ctx),
-  })
-  pi.registerCommand(EPIC_COMMANDS.reviewTask, {
-    description: 'Fix R: findings from the current task review',
-    handler: async (_args, ctx) => reviseTask(ctx),
-  })
-  pi.registerCommand(EPIC_COMMANDS.reviewPlan, {
-    description: 'Revise plan.md from R: comments',
-    handler: async (_args, ctx) => reviewPlan(ctx),
-  })
-  pi.registerCommand(EPIC_COMMANDS.approvePlan, {
-    description: 'Continue plan review or approve plan.md',
-    handler: async (_args, ctx) => approvePlan(ctx),
-  })
-  pi.registerCommand(EPIC_COMMANDS.revisePlan, {
-    description: 'Force another Planner revision',
-    handler: async (_args, ctx) => reviewPlan(ctx, true),
   })
 }

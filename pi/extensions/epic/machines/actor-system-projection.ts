@@ -20,8 +20,8 @@ export interface TaskChildSnapshot {
 
 const parentStages: Record<string, EpicStage> = {
   idle: 'idle',
-  classifying: 'classifying',
   decomposingTasks: 'decomposing_tasks',
+  checkpointingPlan: 'checkpointing_plan',
   checkpointing: 'final_verification',
   escalating: 'escalating',
   recovering: 'recovering',
@@ -34,11 +34,6 @@ const planningStages: Record<string, EpicStage> = {
   revising: 'revising_plan',
   awaitingApproval: 'awaiting_plan_approval',
   approving: 'planning',
-}
-const prerequisiteStages: Record<string, EpicStage> = {
-  checking: 'checking_prerequisites',
-  awaitingApproval: 'awaiting_prerequisite_approval',
-  preparing: 'preparing_prerequisites',
 }
 const childStages: Record<string, EpicStage> = {
   planningAcceptance: 'planning_acceptance',
@@ -76,12 +71,10 @@ const childStages: Record<string, EpicStage> = {
 const humanActions: Partial<Record<EpicStage, PendingHumanAction>> = {
   awaiting_plan_review: 'approve_plan',
   awaiting_plan_approval: 'approve_plan',
-  awaiting_prerequisite_approval: 'approve_prerequisites',
   awaiting_task_approval: 'approve_task',
   awaiting_task_review: 'review_task',
   acceptance_planning_failed: 'retry_acceptance_planning',
   escalating: 'resolve_escalation',
-  recovering: 'approve_recovery',
 }
 
 function boundary(
@@ -234,18 +227,18 @@ export function projectActorSystemSnapshot(
     if (!stage) throw new Error(`Unknown planning state: ${record.planning}.`)
     return boundary(stage)
   }
-  if (typeof record.prerequisites === 'string') {
-    const stage = prerequisiteStages[record.prerequisites]
-    if (!stage)
-      throw new Error(`Unknown prerequisites state: ${record.prerequisites}.`)
-    return boundary(stage)
-  }
   if (typeof record.recovering === 'string') {
+    const phase = record.recovering
+    if (phase !== 'recording' && phase !== 'awaitingResume' && phase !== 'resuming')
+      throw new Error(`Unknown recovery state: ${phase}.`)
     const context = (snapshot as { context?: { recovery?: unknown } }).context
     const value = context?.recovery
     if (!value || typeof value !== 'object')
       throw new Error('Recovery state requires diagnostics.')
-    return boundary('recovering', undefined, undefined, value as EpicBoundaryView['recoveryDiagnostics'])
+    const view = boundary('recovering', undefined, undefined, value as EpicBoundaryView['recoveryDiagnostics'])
+    return phase === 'awaitingResume'
+      ? { ...view, wait: 'awaiting-human', pendingHumanAction: 'resume_recovery' }
+      : view
   }
   if (
     typeof record.terminal === 'string' &&

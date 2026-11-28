@@ -113,7 +113,6 @@ async function fixture(): Promise<{
     epicId: 'run-1',
     epic: 'Recovery test',
     repositoryRoot: root,
-    epicComplexity: 'simple',
     scoutRound: 0,
     maxScoutRounds: 3,
     planPath: path.join(runDirectory, 'plan.md'),

@@ -690,7 +690,7 @@ for (const failedState of [
     assert.match(dashboard.actionRequired?.message ?? '', /3 attempt/)
     assert.deepEqual(
       dashboard.actionRequired?.actions.map((action) => action.id),
-      ['epic-resume', 'epic-exit']
+      ['epic-resume']
     )
     assert.equal(dashboard.currentTask?.status, 'failed')
     assert.match(
@@ -846,7 +846,7 @@ test('old 7/12 runs fail with an incompatibility diagnosis and no migration', as
         ...f.metadata,
         snapshot: {},
       }),
-    /found schema\/machine version 7\/12.*Required schema\/machine version 13\/14; no compatibility migration was applied/
+    /found schema\/machine version 7\/12.*Required schema\/machine version 14\/15; no compatibility migration was applied/
   )
 })
 
@@ -882,6 +882,6 @@ test('previous checklist-free schema 8/machine 13 is explicitly incompatible', a
   }
   assert.throws(
     () => parsePersistedEpicEnvelope(old),
-    /found schema\/machine version 8\/13.*Required schema\/machine version 13\/14; no compatibility migration was applied/
+    /found schema\/machine version 8\/13.*Required schema\/machine version 14\/15; no compatibility migration was applied/
   )
 })

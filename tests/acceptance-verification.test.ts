@@ -69,7 +69,6 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
     epicId: 'run',
     epic: 'fixture',
     repositoryRoot: root,
-    epicComplexity: 'simple',
     scoutRound: 0,
     maxScoutRounds: 3,
     planPath: path.join(root, 'plan.md'),
@@ -923,7 +922,6 @@ test('reopening an active native snapshot finalizes locally and persists the int
     ctx: {} as never,
     now: realClock.now,
     notify: () => undefined,
-    classify: (state) => state,
     scout: async (state) => ({
       state,
       report: {
@@ -944,8 +942,7 @@ test('reopening an active native snapshot finalizes locally and persists the int
     approvePlan: passthrough,
     reviewPlan: async (state) => ({ state, revised: false }),
     decompose: passthrough,
-    prerequisites: async (state) => ({ ...state, prerequisites: [] }),
-    preparePrerequisites: passthrough,
+    checkpointPlan: passthrough,
     prepareVerification: passthrough,
     implement: async () => new Promise<EpicDomainState>(() => undefined),
     verifyTask: unavailable,
@@ -958,7 +955,7 @@ test('reopening an active native snapshot finalizes locally and persists the int
     reviseTask: unavailable,
     checkpointTask: unavailable,
     recordRecovery: unavailable,
-    approveRecovery: unavailable,
+    resumeRecovery: unavailable,
   }
   const actor = createActor(createEpicMachine(mocked), {
     input: { state: f.state },
@@ -1981,7 +1978,7 @@ test('dashboard continues after manual review without limitation dialogs', async
   assert.equal(unchecked?.[0]?.id, 'manual-review-submit')
   assert.equal(unchecked?.[0]?.label, 'Continue (complete manual review)')
   assert.ok(unchecked?.[0]?.manualReview)
-  assert.ok(!unchecked?.some(a => ['task-approve', 'task-repair', 'task-accept'].includes(a.id)))
+  assert.ok(!unchecked?.some(a => ['approve-task-results', 'task-repair', 'task-accept'].includes(a.id)))
   assert.equal(manualReviewSubmission(await f.store.read()).kind, 'incomplete')
   await f.update(0, 'passed')
   assert.equal((await actions())?.[0]?.label, 'Continue (complete manual review)')

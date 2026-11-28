@@ -88,8 +88,14 @@ export async function bootstrapEpicGitignore(root: string): Promise<string> {
 }
 
 export async function assertGitPreflight(root: string): Promise<void> {
-  await git(root, ['rev-parse', '--is-inside-work-tree'])
-  const identity = await Promise.all([git(root, ['config', '--get', 'user.name']), git(root, ['config', '--get', 'user.email'])])
+  if (await git(root, ['rev-parse', '--is-inside-work-tree']) !== 'true')
+    throw new Error('Epic checkpoints require an existing Git worktree.')
+  const identity = await Promise.all([
+    git(root, ['config', '--get', 'user.name']),
+    git(root, ['config', '--get', 'user.email']),
+  ]).catch((error) => {
+    throw new Error('Could not read Git author identity. Check that user.name and user.email are configured.', { cause: error })
+  })
   if (identity.some((value) => !value)) throw new Error('Git user.name and user.email must be configured before creating epic checkpoints.')
   const tracked = await git(root, ['ls-files', '--', ...diagnosticPatterns])
   if (tracked) throw new Error(`Diagnostic epic artifacts are already tracked and must be removed from the index before continuing: ${tracked.split('\n').join(', ')}.`)

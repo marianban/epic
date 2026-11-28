@@ -22,7 +22,6 @@ function state(root: string): EpicDomainState {
     epicId: 'run-1',
     epic: 'Run-scoped plan',
     repositoryRoot: root,
-    epicComplexity: 'simple',
     scoutRound: 0,
     maxScoutRounds: 1,
     planPath: path.join(root, '.pi', 'epics', 'runs', 'run-1', 'plan.md'),

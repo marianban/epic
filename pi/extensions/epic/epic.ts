@@ -89,8 +89,15 @@ export function formatEscalationMessage(
 ): string | undefined {
   const failureReason =
     view.domain.failureReason ?? view.boundary.failureDiagnostics?.reason
+  if (view.boundary.stage === 'recovering') {
+    const recovery = view.boundary.recoveryDiagnostics
+    const instruction = recovery?.candidateHeadSha
+      ? `Use /epic-resume to accept HEAD ${recovery.candidateHeadSha} and continue.`
+      : 'Use /epic-resume to retry after addressing the issue.'
+    return [recovery?.reason, instruction].filter(Boolean).join(' ')
+  }
   if (view.boundary.stage === 'acceptance_planning_failed') {
-    return [acceptancePlanningFailureMessage(view.boundary.task?.state ?? ''), failureReason, 'Use /epic-resume to retry acceptance planning, or /epic-exit.'].filter(Boolean).join('. ')
+    return [acceptancePlanningFailureMessage(view.boundary.task?.state ?? ''), failureReason, 'Use /epic-resume to retry acceptance planning.'].filter(Boolean).join('. ')
   }
   if (view.boundary.stage !== 'escalating' || !failureReason)
     return next
@@ -159,71 +166,40 @@ async function active(
 ): Promise<EpicRunView> {
   return dispatch(await loadActiveEpic(ctx.cwd), ctx, event)
 }
-export async function reviewPlan(
-  ctx: ExtensionContext,
-  force = false
-): Promise<void> {
-  const view = await active(ctx, {
-    type: force ? 'PLAN.REVISE' : 'PLAN.REVIEW',
-    force,
-  })
-  notifyNextAction(
-    ctx,
-    view,
-    `Plan review completed for epic ${view.metadata.epicId}.`
-  )
-}
-export async function approvePlan(ctx: ExtensionContext): Promise<void> {
+export async function continuePlanReview(ctx: ExtensionContext): Promise<void> {
   const envelope = await loadActiveEpic(ctx.cwd)
   const domain = domainFromActorSnapshot(envelope.snapshot)
   const plan = await fs.readFile(domain.planPath, 'utf8')
+  const needsRevision = humanContinuation(plan) === 'review'
   const view = await dispatch(envelope, ctx, {
-    type: humanContinuation(plan) === 'review' ? 'PLAN.REVIEW' : 'PLAN.APPROVE',
+    type: needsRevision ? 'PLAN.REVIEW' : 'PLAN.APPROVE',
   })
-  notifyNextAction(ctx, view, `Plan approved for epic ${view.metadata.epicId}.`)
-}
-export async function approvePrerequisites(
-  ctx: ExtensionContext
-): Promise<void> {
-  const view = await active(ctx, { type: 'PREREQUISITES.APPROVE' })
-  notifyNextAction(
-    ctx,
-    view,
-    `Prerequisites approved for epic ${view.metadata.epicId}.`
-  )
+  if (view.boundary.stage === 'recovering') {
+    notifyNextAction(ctx, view, 'Epic paused for recovery.')
+    return
+  }
+  const outcome = needsRevision ? 'Plan revised' : 'Plan approved'
+  notifyNextAction(ctx, view, `${outcome} for epic ${view.metadata.epicId}.`)
 }
 export async function resumeEpic(ctx: ExtensionContext): Promise<void> {
   const view = await active(ctx, { type: 'EPIC.RESUME' })
-  notifyNextAction(ctx, view, `Epic ${view.metadata.epicId} resumed.`)
+  const message = view.boundary.stage === 'recovering'
+    ? 'Epic paused for recovery.'
+    : `Epic ${view.metadata.epicId} resumed.`
+  notifyNextAction(ctx, view, message)
 }
-export async function approveRecovery(ctx: ExtensionContext): Promise<void> {
-  const view = await active(ctx, { type: 'RECOVERY.APPROVE' })
-  notifyNextAction(
-    ctx,
-    view,
-    `Recovery approved for epic ${view.metadata.epicId}.`
-  )
-}
-export async function approveTask(ctx: ExtensionContext): Promise<void> {
+export async function continueTaskReview(ctx: ExtensionContext): Promise<void> {
   const envelope = await loadActiveEpic(ctx.cwd)
   const domain = domainFromActorSnapshot(envelope.snapshot)
   const artifact = await fs.readFile(currentTaskArtifactPath(domain), 'utf8')
+  const needsRevision = humanContinuation(artifact) === 'review'
   const view = await dispatch(envelope, ctx, {
-    type:
-      humanContinuation(artifact) === 'review' ? 'TASK.REVIEW' : 'TASK.APPROVE',
+    type: needsRevision ? 'TASK.REVIEW' : 'TASK.APPROVE',
   })
   notifyNextAction(
     ctx,
     view,
-    `Task approval processed for epic ${view.metadata.epicId}.`
-  )
-}
-export async function reviseTask(ctx: ExtensionContext): Promise<void> {
-  const view = await active(ctx, { type: 'TASK.REVIEW' })
-  notifyNextAction(
-    ctx,
-    view,
-    `Task review completed for epic ${view.metadata.epicId}.`
+    `Task ${needsRevision ? 'revision' : 'approval'} processed for epic ${view.metadata.epicId}.`
   )
 }
 export async function requestTaskRepairs(ctx: ExtensionContext): Promise<void> {
@@ -257,7 +233,8 @@ export async function epicStatus(ctx: ExtensionContext): Promise<void> {
         `Machine state: ${JSON.stringify(runtime.value())}`,
         `Tags: ${Array.from(runtime.tags()).join(', ') || 'none'}`,
         `Pending human action: ${boundary.pendingHumanAction ?? 'none'}`,
-        ...(boundary.stage === 'acceptance_planning_failed' ? [acceptancePlanningFailureMessage(boundary.task?.state ?? ''), runtime.domain().failureReason ?? '', 'Use /epic-resume to retry acceptance planning, or /epic-exit.'] : []),
+        ...(boundary.stage === 'recovering' ? [formatEscalationMessage({ domain: runtime.domain(), boundary })] : []),
+        ...(boundary.stage === 'acceptance_planning_failed' ? [acceptancePlanningFailureMessage(boundary.task?.state ?? ''), runtime.domain().failureReason ?? '', 'Use /epic-resume to retry acceptance planning.'] : []),
       ].join('\n')
     )
   } finally {

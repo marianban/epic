@@ -28,7 +28,6 @@ function domain(root = '/repo'): EpicDomainState {
     epicId: 'run-1',
     epic: 'Refactor epic',
     repositoryRoot: root,
-    epicComplexity: 'moderate',
     scoutRound: 0,
     maxScoutRounds: 3,
     planPath: path.join(root, '.pi', 'epics', 'runs', 'run-1', 'plan.md'),
@@ -67,7 +66,6 @@ function services(): EpicServices {
     ctx: {} as never,
     now: () => '2026-01-01T00:00:00.000Z',
     notify: () => undefined,
-    classify: (state) => state,
     scout: async (state) => ({
       state,
       report: {
@@ -88,8 +86,7 @@ function services(): EpicServices {
     approvePlan: passthrough,
     reviewPlan: async (state) => ({ state, revised: false }),
     decompose: passthrough,
-    prerequisites: passthrough,
-    preparePrerequisites: passthrough,
+    checkpointPlan: passthrough,
     prepareVerification: passthrough,
     verifyTask: async state => ({ ...state, verificationReadiness: 'verified' }),
     finalizeTask: passthrough,
@@ -141,7 +138,7 @@ function services(): EpicServices {
     reviseTask: passthrough,
     checkpointTask: passthrough,
     recordRecovery: passthrough,
-    approveRecovery: passthrough,
+    resumeRecovery: passthrough,
   }
 }
 
@@ -172,37 +169,27 @@ test('projection exhaustively derives parent and configured human boundaries', (
     }
   )
   assert.deepEqual(
-    projectActorSystemSnapshot({
-      value: { prerequisites: 'awaitingApproval' },
-    }),
-    {
-      stage: 'awaiting_prerequisite_approval',
-      wait: 'awaiting-human',
-      pendingHumanAction: 'approve_prerequisites',
-    }
-  )
-  assert.deepEqual(
     projectActorSystemSnapshot({ value: { terminal: 'completed' } }),
     { stage: 'completed', wait: 'terminal' }
   )
 })
 
-test('parent operational failures wait for explicit recovery approval and retry the failed operation', async () => {
+test('parent operational failures wait for an explicit resume and retry the failed operation', async () => {
   let attempts = 0
   const base = services()
   const actor = createActor(
     createEpicMachine({
       ...base,
-      classify: (state) => {
+      scout: async (state) => {
         attempts += 1
         if (attempts === 1) throw new Error('provider temporarily unavailable')
-        return state
+        return base.scout(state)
       },
       recordRecovery: async (state) => ({
         ...state,
         failureReason: 'provider temporarily unavailable',
       }),
-      approveRecovery: async (state) => ({
+      resumeRecovery: async (state) => ({
         ...state,
         failureReason: undefined,
       }),
@@ -211,16 +198,17 @@ test('parent operational failures wait for explicit recovery approval and retry 
   )
   actor.start()
   actor.send({ type: 'EPIC.START' })
+  assert.deepEqual(actor.getSnapshot().value, { planning: 'scouting' })
   await nextTurn()
   await nextTurn()
   assert.deepEqual(actor.getSnapshot().value, {
-    recovering: 'awaitingApproval',
+    recovering: 'awaitingResume',
   })
   assert.equal(
     projectActorSystemSnapshot(actor.getSnapshot()).pendingHumanAction,
-    'approve_recovery'
+    'resume_recovery'
   )
-  actor.send({ type: 'RECOVERY.APPROVE' })
+  actor.send({ type: 'EPIC.RESUME' })
   await nextTurn()
   await nextTurn()
   assert.equal(attempts, 2)
@@ -230,7 +218,6 @@ test('parent operational failures wait for explicit recovery approval and retry 
 
 test('projection characterizes every configured parent and task state', () => {
   const parents: [unknown, string][] = [
-    ['classifying', 'classifying'],
     ['decomposingTasks', 'decomposing_tasks'],
     ['escalating', 'escalating'],
     ['finalVerification', 'final_verification'],
@@ -238,8 +225,7 @@ test('projection characterizes every configured parent and task state', () => {
     [{ planning: 'generating' }, 'planning'],
     [{ planning: 'revising' }, 'revising_plan'],
     [{ planning: 'approving' }, 'planning'],
-    [{ prerequisites: 'checking' }, 'checking_prerequisites'],
-    [{ prerequisites: 'preparing' }, 'preparing_prerequisites'],
+    ['checkpointingPlan', 'checkpointing_plan'],
     [{ terminal: 'failed' }, 'failed'],
   ]
   for (const [value, stage] of parents)
@@ -516,13 +502,8 @@ test('dispatch acknowledges the processing actor before settling a human boundar
     1_000
   )
   assert.equal(reviewed.stage, 'awaiting_plan_review')
-  const prerequisites = await runtime.dispatchAndSettle(
-    { type: 'PLAN.APPROVE' },
-    1_000
-  )
-  assert.equal(prerequisites.stage, 'awaiting_prerequisite_approval')
   const taskApproval = await runtime.dispatchAndSettle(
-    { type: 'PREREQUISITES.APPROVE' },
+    { type: 'PLAN.APPROVE' },
     1_000
   )
   assert.equal(taskApproval.stage, 'awaiting_task_approval')
@@ -536,10 +517,59 @@ test('dispatch acknowledges the processing actor before settling a human boundar
     'awaitingApproval'
   )
   assert.throws(
-    () => runtime.dispatchAndSettle({ type: 'PREREQUISITES.APPROVE' }, 1_000),
+    () => runtime.dispatchAndSettle({ type: 'PLAN.APPROVE' }, 1_000),
     /not available/
   )
   actor.stop()
+})
+
+test('a failed plan checkpoint is saved at the recovery boundary and resume retries it', async () => {
+  let decompositions = 0
+  let checkpoints = 0
+  const base = services()
+  const state = domain()
+  const metadata = {
+    epicId: state.epicId,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  }
+  const machine = createEpicMachine({
+    ...base,
+    decompose: async (current) => {
+      decompositions += 1
+      return current
+    },
+    checkpointPlan: async (current) => {
+      checkpoints += 1
+      if (checkpoints === 1) throw new Error('Git identity is missing.')
+      return current
+    },
+    recordRecovery: async (current, recovery) => ({
+      ...current,
+      failureReason: recovery.reason,
+    }),
+    resumeRecovery: async (current) => ({ ...current, failureReason: undefined }),
+  })
+  const actor = createActor(machine, { input: { state } })
+  const runtime = new EpicRuntime(actor, state, metadata, timer)
+  actor.start()
+  await runtime.dispatchAndSettle({ type: 'EPIC.START' }, 1_000)
+  const paused = await runtime.dispatchAndSettle({ type: 'PLAN.APPROVE' }, 1_000)
+  assert.equal(paused.pendingHumanAction, 'resume_recovery')
+  assert.equal(paused.recoveryDiagnostics?.operation, 'checkpoint-plan')
+  assert.equal(runtime.domain().failureReason, 'Git identity is missing.')
+  const saved = runtime.persistedSnapshot()
+  actor.stop()
+
+  const restored = createActor(machine, { snapshot: saved, input: { state } })
+  const resumedRuntime = new EpicRuntime(restored, state, metadata, timer)
+  restored.start()
+  const resumed = await resumedRuntime.dispatchAndSettle({ type: 'EPIC.RESUME' }, 1_000)
+  assert.equal(resumed.stage, 'awaiting_task_approval')
+  assert.equal(resumedRuntime.domain().failureReason, undefined)
+  assert.equal(decompositions, 1)
+  assert.equal(checkpoints, 2)
+  restored.stop()
 })
 
 test('sequential tasks advance the parent index exactly once and start fresh child repairs', async () => {
@@ -558,7 +588,6 @@ test('sequential tasks advance the parent index exactly once and start fresh chi
   actor.start()
   await runtime.dispatchAndSettle({ type: 'EPIC.START' }, 1_000)
   await runtime.dispatchAndSettle({ type: 'PLAN.APPROVE' }, 1_000)
-  await runtime.dispatchAndSettle({ type: 'PREREQUISITES.APPROVE' }, 1_000)
   await runtime.dispatchAndSettle({ type: 'TASK.APPROVE' }, 1_000)
   const nextTask = await runtime.dispatchAndSettle(
     { type: 'TASK.APPROVE' },
@@ -577,7 +606,7 @@ test('sequential tasks advance the parent index exactly once and start fresh chi
   actor.stop()
 })
 
-test('real persisted snapshots restore plan, prerequisite, and task human boundaries', async () => {
+test('real persisted snapshots restore plan and task human boundaries', async () => {
   const state = domain()
   const machine = createEpicMachine(services())
   const actor = createActor(machine, { input: { state } })
@@ -592,40 +621,18 @@ test('real persisted snapshots restore plan, prerequisite, and task human bounda
     timer
   )
   actor.start()
-  const expected = [
-    'awaiting_plan_review',
-    'awaiting_prerequisite_approval',
-    'awaiting_task_approval',
-  ]
   await runtime.dispatchAndSettle({ type: 'EPIC.START' }, 1_000)
-  for (const event of [
-    { type: 'PLAN.APPROVE' } as const,
-    { type: 'PREREQUISITES.APPROVE' } as const,
-  ]) {
-    const snapshot = runtime.persistedSnapshot()
+  for (const stage of ['awaiting_plan_review', 'awaiting_task_approval']) {
     const restored = createActor(machine, {
-      snapshot: snapshot as never,
+      snapshot: runtime.persistedSnapshot(),
       input: { state },
     })
     restored.start()
-    assert.equal(
-      projectActorSystemSnapshot(restored.getSnapshot()).stage,
-      expected.shift()
-    )
+    assert.equal(projectActorSystemSnapshot(restored.getSnapshot()).stage, stage)
     restored.stop()
-    await runtime.dispatchAndSettle(event, 1_000)
+    if (stage === 'awaiting_plan_review')
+      await runtime.dispatchAndSettle({ type: 'PLAN.APPROVE' }, 1_000)
   }
-  const snapshot = runtime.persistedSnapshot()
-  const restored = createActor(machine, {
-    snapshot: snapshot as never,
-    input: { state },
-  })
-  restored.start()
-  assert.equal(
-    projectActorSystemSnapshot(restored.getSnapshot()).stage,
-    expected.shift()
-  )
-  restored.stop()
   actor.stop()
 })
 
@@ -661,14 +668,14 @@ test('injected timer rejects unsettled dispatches and is cleaned up', async () =
   actor.stop()
 })
 
-test('schema-13 envelope is the sole persisted state and older machine versions are rejected', async () => {
+test('the current epic envelope is persisted and older versions are rejected', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-refactor-'))
   const machine = createEpicMachine(services())
   const actor = createActor(machine, { input: { state: domain(root) } })
   actor.start()
   const envelope = {
-    schemaVersion: 13 as const,
-    machineVersion: 14 as const,
+    schemaVersion: 14 as const,
+    machineVersion: 15 as const,
     epicId: 'run-1',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -690,13 +697,18 @@ test('schema-13 envelope is the sole persisted state and older machine versions 
     'updatedAt',
   ])
   const loaded = await loadActiveEpic(root)
-  assert.equal(loaded.schemaVersion, 13)
-  assert.equal(loaded.machineVersion, 14)
+  assert.equal(loaded.schemaVersion, 14)
+  assert.equal(loaded.machineVersion, 15)
   assert.equal(loaded.epicId, envelope.epicId)
-  const legacy = JSON.stringify({ ...stored, schemaVersion: 12, machineVersion: 14 })
+  const legacy = JSON.stringify({
+    ...stored,
+    schemaVersion: 13,
+    machineVersion: 14,
+    snapshot: { value: 'classifying', context: { state: { ...domain(root), epicComplexity: 'complex' } } },
+  })
   const stateFile = path.join(root, '.pi/epics/runs/run-1/state.json')
   await fs.writeFile(stateFile, legacy)
-  await assert.rejects(loadActiveEpic(root), /found schema\/machine version 12\/14.*Required schema\/machine version 13\/14; no compatibility migration was applied/)
+  await assert.rejects(loadActiveEpic(root), /found schema\/machine version 13\/14.*Required schema\/machine version 14\/15; no compatibility migration was applied/)
   assert.equal(await fs.readFile(stateFile, 'utf8'), legacy)
   stored.schemaVersion = 5
   stored.machineVersion = 9
@@ -706,7 +718,7 @@ test('schema-13 envelope is the sole persisted state and older machine versions 
   )
   await assert.rejects(
     loadActiveEpic(root),
-    /found schema\/machine version 5\/9.*Required schema\/machine version 13\/14/
+    /found schema\/machine version 5\/9.*Required schema\/machine version 14\/15/
   )
   await fs.writeFile(
     path.join(root, '.pi/epics/runs/run-1/state.json'),
@@ -725,8 +737,8 @@ test('journal records use explicitly supplied projected stage and timestamp', as
   })
   actor.start()
   const envelope = {
-    schemaVersion: 13 as const,
-    machineVersion: 14 as const,
+    schemaVersion: 14 as const,
+    machineVersion: 15 as const,
     epicId: current.epicId,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -761,9 +773,9 @@ test('journal records use explicitly supplied projected stage and timestamp', as
   await fs.rm(root, { recursive: true, force: true })
 })
 
-test('machine version constants accept only schema 13/machine 14', () => {
-  assert.equal(EPIC_SCHEMA_VERSION, 13)
-  assert.equal(EPIC_MACHINE_VERSION, 14)
+test('machine version constants require schema 14 and machine version 15', () => {
+  assert.equal(EPIC_SCHEMA_VERSION, 14)
+  assert.equal(EPIC_MACHINE_VERSION, 15)
 })
 
 test('malformed child completion output and reason-less escalation fail explicitly', () => {

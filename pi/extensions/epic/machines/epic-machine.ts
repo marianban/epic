@@ -27,11 +27,8 @@ interface EpicMachineContext {
 export type EpicMachineEvent =
   | { type: 'EPIC.START' }
   | { type: 'EPIC.RESUME' }
-  | { type: 'RECOVERY.APPROVE' }
-  | { type: 'PLAN.REVIEW'; force?: boolean }
+  | { type: 'PLAN.REVIEW' }
   | { type: 'PLAN.APPROVE' }
-  | { type: 'PLAN.REVISE' }
-  | { type: 'PREREQUISITES.APPROVE' }
   | { type: 'TASK.APPROVE' }
   | { type: 'TASK.REVIEW' }
   | { type: 'TASK.REVISE' }
@@ -77,9 +74,6 @@ export function createEpicMachine(services: EpicServices) {
     return { operation, reason, action: 'retry', changedPaths: [], requiresRevalidation: false }
   }
   const task = createTaskExecutionMachine(services)
-  const classify = fromPromise<EpicDomainState, { state: EpicDomainState }>(
-    ({ input }) => Promise.resolve(services.classify(input.state))
-  )
   const scout = fromPromise<
     { state: EpicDomainState; report: ScoutReport },
     { state: EpicDomainState; questions?: string[] }
@@ -90,20 +84,16 @@ export function createEpicMachine(services: EpicServices) {
   >(({ input }) => services.plan(input.state, input.report))
   const planReview = fromPromise<
     { state: EpicDomainState; revised: boolean },
-    { state: EpicDomainState; force: boolean }
-  >(({ input }) => services.reviewPlan(input.state, input.force))
+    { state: EpicDomainState }
+  >(({ input }) => services.reviewPlan(input.state))
   const approvePlan = fromPromise<EpicDomainState, { state: EpicDomainState }>(
     ({ input }) => services.approvePlan(input.state)
   )
   const decompose = fromPromise<EpicDomainState, { state: EpicDomainState }>(
     ({ input }) => services.decompose(input.state)
   )
-  const prerequisites = fromPromise<
-    EpicDomainState,
-    { state: EpicDomainState }
-  >(({ input }) => services.prerequisites(input.state))
-  const prepare = fromPromise<EpicDomainState, { state: EpicDomainState }>(
-    ({ input }) => services.preparePrerequisites(input.state)
+  const checkpointPlan = fromPromise<EpicDomainState, { state: EpicDomainState }>(
+    ({ input }) => services.checkpointPlan(input.state)
   )
   const finalChecks = fromPromise<
     { state: EpicDomainState; result: { passed: boolean } },
@@ -115,8 +105,8 @@ export function createEpicMachine(services: EpicServices) {
   const recordRecovery = fromPromise<EpicDomainState, { state: EpicDomainState; recovery: RecoveryDiagnostics }>(
     ({ input }) => services.recordRecovery(input.state, input.recovery)
   )
-  const approveRecovery = fromPromise<EpicDomainState, { state: EpicDomainState; recovery: RecoveryDiagnostics }>(
-    ({ input }) => services.approveRecovery(input.state, input.recovery)
+  const resumeRecovery = fromPromise<EpicDomainState, { state: EpicDomainState; recovery: RecoveryDiagnostics }>(
+    ({ input }) => services.resumeRecovery(input.state, input.recovery)
   )
   return setup({
     types: {
@@ -125,18 +115,16 @@ export function createEpicMachine(services: EpicServices) {
       events: {} as EpicMachineEvent,
     },
     actors: {
-      classify,
       scout,
       plan,
       planReview,
       approvePlan,
       decompose,
-      prerequisites,
-      prepare,
+      checkpointPlan,
       finalChecks,
       checkpoint,
       recordRecovery,
-      approveRecovery,
+      resumeRecovery,
       task,
     },
     actions: {
@@ -145,7 +133,6 @@ export function createEpicMachine(services: EpicServices) {
         'task-execution',
         ({ event }) => event as unknown as TaskExecutionEvent
       ),
-      clearRecovery: assign({ recovery: undefined }),
     },
   }).createMachine({
     id: 'epic',
@@ -153,26 +140,13 @@ export function createEpicMachine(services: EpicServices) {
     context: ({ input }) => ({
       state: input.state,
     }),
-    // Exiting the dashboard is UI-only. Keep resume available after an exit
-    // from every persisted workflow state; states with an explicit resume
-    // transition below retain their state-specific behavior.
+    // Allow the resume command to reopen the dashboard in states without
+    // a state-specific resume transition.
     on: {
       'EPIC.RESUME': { actions: 'acceptResume' },
     },
     states: {
-      idle: { on: { 'EPIC.START': 'classifying' } },
-      classifying: {
-        tags: ['active', 'classifying'],
-        invoke: {
-          src: 'classify',
-          input: ({ context }) => ({ state: context.state }),
-          onDone: {
-            target: 'planning.scouting',
-            actions: assign({ state: ({ event }) => event.output }),
-          },
-          onError: { target: 'recovering', actions: assign({ recovery: ({ event }) => recovery('classify', event.error) }) },
-        },
-      },
+      idle: { on: { 'EPIC.START': 'planning.scouting' } },
       planning: {
         initial: 'scouting',
         states: {
@@ -233,19 +207,13 @@ export function createEpicMachine(services: EpicServices) {
             tags: ['awaiting-human', 'awaiting-plan-review'],
             on: {
               'PLAN.REVIEW': 'revising',
-              'PLAN.REVISE': 'revising',
               'PLAN.APPROVE': 'approving',
             },
           },
           revising: {
             invoke: {
               src: 'planReview',
-              input: ({ context, event }) => ({
-                state: context.state,
-                force:
-                  event.type === 'PLAN.REVISE' ||
-                  (event as { force?: boolean }).force === true,
-              }),
+              input: ({ context }) => ({ state: context.state }),
               onDone: {
                 target: 'awaitingReview',
                 actions: assign({
@@ -259,7 +227,6 @@ export function createEpicMachine(services: EpicServices) {
             tags: ['awaiting-human', 'awaiting-plan-approval'],
             on: {
               'PLAN.REVIEW': 'revising',
-              'PLAN.REVISE': 'revising',
               'PLAN.APPROVE': 'approving',
             },
           },
@@ -282,58 +249,22 @@ export function createEpicMachine(services: EpicServices) {
           src: 'decompose',
           input: ({ context }) => ({ state: context.state }),
           onDone: {
-            target: 'prerequisites.checking',
+            target: 'checkpointingPlan',
             actions: assign({ state: ({ event }) => event.output }),
           },
           onError: { target: 'recovering', actions: assign({ recovery: ({ event }) => recovery('decompose', event.error) }) },
         },
       },
-      prerequisites: {
-        initial: 'checking',
-        states: {
-          checking: {
-            tags: ['active', 'prerequisites'],
-            invoke: {
-              src: 'prerequisites',
-              input: ({ context }) => ({ state: context.state }),
-              onDone: [
-                {
-                  guard: ({ event }) =>
-                    event.output.prerequisites?.length === 0,
-                  target: '#epic.taskExecution',
-                  actions: assign({
-                    state: ({ event }) => event.output,
-                  }),
-                },
-                {
-                  target: 'awaitingApproval',
-                  actions: assign({
-                    state: ({ event }) => event.output,
-                  }),
-                },
-              ],
-              onError: { target: '#epic.recovering', actions: assign({ recovery: ({ event }) => recovery('check-prerequisites', event.error) }) },
-            },
+      checkpointingPlan: {
+        tags: ['active', 'checkpointing-plan'],
+        invoke: {
+          src: 'checkpointPlan',
+          input: ({ context }) => ({ state: context.state }),
+          onDone: {
+            target: 'taskExecution',
+            actions: assign({ state: ({ event }) => event.output }),
           },
-          awaitingApproval: {
-            tags: ['awaiting-human', 'awaiting-prerequisite-approval'],
-            on: {
-              'PREREQUISITES.APPROVE': 'preparing',
-            },
-          },
-          preparing: {
-            invoke: {
-              src: 'prepare',
-              input: ({ context }) => ({ state: context.state }),
-              onDone: {
-                target: '#epic.taskExecution',
-                actions: assign({
-                  state: ({ event }) => event.output,
-                }),
-              },
-              onError: { target: '#epic.recovering', actions: assign({ recovery: ({ event }) => recovery('prepare-prerequisites', event.error) }) },
-            },
-          },
+          onError: { target: 'recovering', actions: assign({ recovery: ({ event }) => recovery('checkpoint-plan', event.error) }) },
         },
       },
       taskExecution: {
@@ -428,7 +359,7 @@ export function createEpicMachine(services: EpicServices) {
                 return { state: context.state, recovery: context.recovery }
               },
               onDone: {
-                target: 'awaitingApproval',
+                target: 'awaitingResume',
                 actions: assign({ state: ({ event }) => event.output }),
               },
               onError: {
@@ -444,26 +375,24 @@ export function createEpicMachine(services: EpicServices) {
               },
             },
           },
-          awaitingApproval: {
-            tags: ['awaiting-human', 'awaiting-recovery-approval'],
-            on: { 'RECOVERY.APPROVE': 'approving' },
+          awaitingResume: {
+            tags: ['awaiting-human', 'awaiting-recovery-resume'],
+            on: { 'EPIC.RESUME': 'resuming' },
           },
-          approving: {
+          resuming: {
             invoke: {
-              src: 'approveRecovery',
+              src: 'resumeRecovery',
               input: ({ context }) => {
                 if (!context.recovery) throw new Error('Recovery diagnostics are missing.')
                 return { state: context.state, recovery: context.recovery }
               },
               onDone: [
-                { guard: ({ context }) => context.recovery?.operation === 'classify', target: '#epic.classifying', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'scout', target: '#epic.planning.scouting', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'plan', target: '#epic.planning.generating', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'review-plan', target: '#epic.planning.revising', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'approve-plan', target: '#epic.planning.approving', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'decompose', target: '#epic.decomposingTasks', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
-                { guard: ({ context }) => context.recovery?.operation === 'check-prerequisites', target: '#epic.prerequisites.checking', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
-                { guard: ({ context }) => context.recovery?.operation === 'prepare-prerequisites', target: '#epic.prerequisites.preparing', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
+                { guard: ({ context }) => context.recovery?.operation === 'checkpoint-plan', target: '#epic.checkpointingPlan', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'task-execution', target: '#epic.taskExecution', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context, event }) => context.recovery?.operation === 'checkpoint-task' && event.output.taskRevalidationRequired === true, target: '#epic.taskExecution', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },
                 { guard: ({ context }) => context.recovery?.operation === 'checkpoint-task', target: '#epic.checkpointing', actions: assign({ state: ({ event }) => event.output, recovery: undefined }) },

@@ -10,7 +10,7 @@ import {
   taskVerificationPath,
 } from '../verification-store.ts'
 import { currentManualReview } from '../manual-review.ts'
-import { approveTask, submitTaskDecision, requestTaskRepairs } from '../epic.ts'
+import { submitTaskDecision, requestTaskRepairs } from '../epic.ts'
 
 let updateQueue: Promise<void> = Promise.resolve()
 
@@ -86,7 +86,7 @@ async function execute(
       return
     }
     if (submission.kind === 'approve') {
-      await approveTask(ctx)
+      await submitTaskDecision(ctx, { kind: 'approve' })
       return
     }
     throw new Error('Complete all manual review steps before continuing.')

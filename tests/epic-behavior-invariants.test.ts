@@ -26,12 +26,12 @@ import { isExecutionSandboxSupported, quoteProcessInvocation } from '../pi/exten
 import { formatDuration } from '../pi/extensions/epic/dashboard/formatting.ts'
 import { extractReviewInstructions, hashPlan, validatePlanCompleteness } from '../pi/extensions/epic/plan-review.ts'
 import { humanContinuation } from '../pi/extensions/epic/human-actions.ts'
-import { discoverPrerequisites, packageInstallCommand } from '../pi/extensions/epic/prerequisites.ts'
+import { packageInstallCommand } from '../pi/extensions/epic/package-install-command.ts'
 import { assertRepositoryPath, redactSecrets } from '../pi/extensions/epic/tools.ts'
 import type { AgentRole, EpicDomainState, ResolvedEpicConfiguration } from '../pi/extensions/epic/types.ts'
 
 function domain(root: string): EpicDomainState {
-  return { epicId: 'run', epic: 'test', repositoryRoot: root, epicComplexity: 'moderate', scoutRound: 0, maxScoutRounds: 3, planPath: path.join(root, '.pi', 'epics', 'runs', 'run', 'plan.md'), planRevision: 0, planApproved: false, currentTaskIndex: 0, taskApproved: false, implementationAttempt: 0, maxRepairsPerItem: 2, maxAcceptancePlanRepairs: 2, maxTaskInfrastructureRetries: 1, taskVerificationTimeoutMs: 2 }
+  return { epicId: 'run', epic: 'test', repositoryRoot: root, scoutRound: 0, maxScoutRounds: 3, planPath: path.join(root, '.pi', 'epics', 'runs', 'run', 'plan.md'), planRevision: 0, planApproved: false, currentTaskIndex: 0, taskApproved: false, implementationAttempt: 0, maxRepairsPerItem: 2, maxAcceptancePlanRepairs: 2, maxTaskInfrastructureRetries: 1, taskVerificationTimeoutMs: 2 }
 }
 
 test('review instructions retain line numbers across Windows line endings', () => {
@@ -62,16 +62,18 @@ test('secret redaction removes tokens', () => {
 })
 
 test('registered commands are rendered as slash commands', () => {
-  assert.equal(slashCommand(EPIC_COMMANDS.approveTask), '/task-approve')
+  assert.deepEqual(Object.values(EPIC_COMMANDS).map(slashCommand), [
+    '/epic',
+    '/epic-status',
+    '/epic-resume',
+  ])
 })
 
-test('prerequisites discover Git and lockfile-aware Node installation', async () => {
+test('package installation selects npm ci for an npm lockfile', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-prereqs-'))
   try {
-    await fs.writeFile(path.join(root, 'package.json'), JSON.stringify({ dependencies: { x: '1' } }))
     await fs.writeFile(path.join(root, 'package-lock.json'), '{}')
     assert.equal(await packageInstallCommand(root), 'npm ci')
-    assert.deepEqual((await discoverPrerequisites(root)).map((item) => item.kind), ['git', 'node_dependencies'])
   } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
@@ -179,18 +181,18 @@ test('escalation formatting retains the durable failure reason', () => {
 test('task completion validation rejects malformed domains and repair counters before parent use', () => {
   const valid = { kind: 'completed' as const, domain: domain('/repo'), repairs: { fast: 0, full: 0, semantic: 0 } }
   assert.equal(validateTaskExecutionResult(valid).kind, 'completed')
-  assert.throws(() => validateTaskExecutionResult({ ...valid, domain: {} }), /epicComplexity/)
+  assert.throws(() => validateTaskExecutionResult({ ...valid, domain: {} }), /invalid epicId/)
   assert.throws(() => validateTaskExecutionResult({ ...valid, repairs: { fast: '0', full: 0, semantic: 0 } }), /repair attempts/)
   assert.throws(() => validateTaskExecutionResult({ ...valid, kind: 'escalated' }), /failure reason/)
 })
 
 test('persisted envelope parser rejects extra fields, identity mismatches, and incomplete domains', () => {
   const state = domain('/repo')
-  const envelope = { schemaVersion: 13 as const, machineVersion: 14 as const, epicId: 'run', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', snapshot: { value: 'idle', context: { state } } }
+  const envelope = { schemaVersion: 14 as const, machineVersion: 15 as const, epicId: 'run', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', snapshot: { value: 'idle', context: { state } } }
   assert.equal(parsePersistedEpicEnvelope(envelope).epicId, 'run')
   assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, legacyDomain: state }), /unsupported fields/)
   assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, epicId: 'other' }), /does not match/)
-  assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, snapshot: { value: 'idle', context: { state: { epicId: 'run' } } } }), /epicComplexity/)
+  assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, snapshot: { value: 'idle', context: { state: { epicId: 'run' } } } }), /invalid epic/)
 })
 
 test('repair projection accepts only exact non-negative integer counters', () => {
@@ -356,14 +358,6 @@ test('task parser requires string arrays for advisory file metadata', () => {
   const task = { id: 'T1', title: 'T', objective: 'O', implementation: [], acceptanceCriteria: ['done'], verification: [], manualReviewSteps: ['review'], requiredChecks: [], deferredChecks: [], reason: 'needed' }
   assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [task] })), /invalid task/)
   assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [{ ...task, files: { context: ['src/main.ts'], expectedChanges: [1] } }] })), /invalid task/)
-})
-
-test('prerequisite discovery is empty for an initialized non-Node repository', async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-empty-'))
-  try {
-    await fs.mkdir(path.join(root, '.git'))
-    assert.deepEqual(await discoverPrerequisites(root), [])
-  } finally { await fs.rm(root, { recursive: true, force: true }) }
 })
 
 test('finishing an agent run removes it from active activity', () => {
