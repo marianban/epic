@@ -1,3 +1,4 @@
+import { renderPrompt } from './prompt-template.ts'
 import type {
   TaskVerificationRecord,
   VerificationCycle,
@@ -179,5 +180,9 @@ export function processVerificationCycle(
 }
 
 export function repairInstructions(item: VerificationWorkItem): string {
-  return `Repair only this work item: ${item.id} (${item.kind}). Related changes necessary for this fix are allowed. Do not repair other criteria or weaken acceptance requirements. Investigate the application and probe using the expected result, contradiction, reproduction steps, and artifacts below. An inconclusive result requires investigation, but does not establish a code defect. Before changing application code, identify a concrete defect and explain how it accounts for the observed result. Fix established defects and demonstrate the expected behavior. If no defect is established, report what you checked and what evidence is still missing; do not change code solely to resolve uncertainty or claim the behavior is verified. An infrastructure explanation requires concrete evidence of a tool or delivery failure.\n${item.feedback}`
+  return renderPrompt('sections/targeted-repair', {
+    workItemId: item.id,
+    workItemKind: item.kind,
+    repairFeedback: item.feedback,
+  })
 }

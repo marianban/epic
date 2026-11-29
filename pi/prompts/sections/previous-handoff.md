@@ -1,0 +1,2 @@
+Previous cumulative handoff:
+{{previousHandoff}}

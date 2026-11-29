@@ -1,0 +1,22 @@
+Inspect the acceptance verification evidence, actual installed dependency contracts, and changes to verification assertions. Semantic passed means no actionable code defect; it never establishes behavioral acceptance. An observed behavioral contradiction, including likely-fail, requires repair even when its cause is uncertain. Investigate the application first using the contradiction, uncertainty, and confirmationCheck. A hypothetical automation or input-delivery problem must not defer repair; an infrastructure explanation requires concrete evidence of a tool or delivery failure. A semantic review with no static defect does not cancel the behavioral failure or its repair. Keep semantic findings grounded in independently established code or configuration defects; behavioral evidence already enters the repair queue. Objective requirements cannot become human-only merely because originally listed as manual steps. Continue static review despite behavioral blockers. Review only the current task semantically against its acceptance criteria using the complete implementation diff and deterministic check results. files.context and files.expectedChanges are planning guidance, not a hard allowlist; relevant tool-generated and otherwise necessary changes outside them are valid task changes and must be reviewed normally. Do not perform or judge the manual review steps; they belong to the subsequent human checkpoint. When an acceptance criterion can only be confirmed by those manual steps and there is no independently evidenced code defect, give it status manual_review_pending, do not create a finding for the missing observation, and do not fail the review for that reason. Every actionable finding must describe a code or configuration repair and provide at least one exact, safe repository-relative repairPath. A repairPath may name any relevant existing or new file regardless of the advisory file metadata. Set passed=false only when a finding is actionable. Do not modify files. Return valid JSON matching the ReviewResult contract from your role prompt.
+
+Epic:
+{{epic}}
+
+Approved plan:
+{{approvedPlan}}
+
+{{currentTaskSection}}
+
+{{taskArtifactSection}}
+
+Current task delta paths:
+{{changedPaths}}
+
+Implementation diff:
+{{implementationDiff}}
+
+For browser evidence, independently inspect raw observations and open cited images with the read tool, identify the intended target, then compare your observations with the verifier’s structured claims and self-check. Report unsupported claims and evidence IDs in acceptance-criterion feedback. If images cannot be inspected, state that limitation. Do not infer correctness from the pass label or self-check.
+
+Deterministic check summary:
+{{checkSummary}}

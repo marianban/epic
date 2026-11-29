@@ -1,3 +1,4 @@
+import { renderPrompt } from './prompt-template.ts'
 import { AgentRunFailure } from './agent-run-failure.ts'
 import { findingReviewInstructions } from './finding-reconciliation.ts'
 import type { FindingReviewContext } from './verification-types.ts'
@@ -1037,7 +1038,9 @@ export function createEpicServices(
         state,
         'reviewer',
         (cycle?.kind === 'targeted' && cycle.target?.kind === 'semantic'
-          ? `Focused repair verification: check whether this specific finding is resolved. Report related defects discovered while checking it; defer unrelated full review to the final full pass.\n${cycle.target.feedback}\n\n`
+          ? renderPrompt('sections/focused-semantic-review', {
+              findingFeedback: cycle.target.feedback,
+            }) + '\n\n'
           : '') + reviewerTask(
           state,
           plan,

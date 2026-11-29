@@ -1,3 +1,4 @@
+import { renderPrompt } from './prompt-template.ts'
 import type { AgentRunResult } from './agents.ts'
 import { taskHandoffPath } from './artifact-paths.ts'
 import {
@@ -31,12 +32,10 @@ export async function withTaskHandoff(
   if (!taskContextRoles.includes(role)) return prompt
   const previous = await previousTaskHandoff(state)
   if (!previous) return prompt
-  return [
-    'Cumulative project context from previously completed tasks. This handoff is background context; the current approved task and its requirements remain authoritative.',
-    previous.markdown.trimEnd(),
-    'Current task instructions:',
-    prompt,
-  ].join('\n\n')
+  return renderPrompt('sections/prior-task-context', {
+    previousHandoff: previous.markdown.trimEnd(),
+    taskInstructions: prompt,
+  })
 }
 
 export interface TaskHandoffInput {
@@ -60,17 +59,16 @@ export async function prepareTaskHandoff(
       'Handoff generation requires the accepted current task and baseline.'
     )
   const previous = await previousTaskHandoff(state)
-  const prompt = [
-    'Write one cumulative project handoff for the accepted task. Merge still-relevant previous facts without duplication; replace superseded details. Target approximately 1,000 words. Return only Markdown beginning with # Project Handoff and containing non-empty Current functionality, Architecture, and Invariants sections.',
-    `Epic:\n${state.epic}`,
-    `Approved plan:\n${input.plan}`,
-    `Accepted task:\n${JSON.stringify(task)}`,
-    `Approved task artifact:\n${input.taskArtifact}`,
-    previous
-      ? `Previous cumulative handoff:\n${previous.markdown}`
-      : 'This is the first task; no previous handoff exists.',
-    `Final task diff:\n${input.diff}`,
-    `Accepted verification results:\n${JSON.stringify({
+  const prompt = renderPrompt('handoff-writer', {
+    epic: state.epic,
+    approvedPlan: input.plan,
+    acceptedTask: JSON.stringify(task),
+    taskArtifact: input.taskArtifact,
+    previousHandoffSection: previous
+      ? renderPrompt('sections/previous-handoff', { previousHandoff: previous.markdown })
+      : renderPrompt('sections/no-previous-handoff', {}),
+    taskDiff: input.diff,
+    verificationResults: JSON.stringify({
       reportId: input.report.id,
       identity: input.report.identity,
       readiness: input.report.readiness,
@@ -81,10 +79,9 @@ export async function prepareTaskHandoff(
       artifacts: input.report.artifacts,
       cycle:
         input.report.cycle && summarizeVerificationCycle(input.report.cycle),
-    })}`,
-    `Human review observations and decisions:\n${JSON.stringify({ manualReview: input.manualReview, decisions: input.decisions })}`,
-    'Inspect final code when needed. Preserve durable functionality, architecture, and invariants across all completed tasks. Add important decisions, caveats, and verification context when useful. Do not claim future work is complete or incomplete evidence is a pass.',
-  ].join('\n\n')
+    }),
+    humanReview: JSON.stringify({ manualReview: input.manualReview, decisions: input.decisions }),
+  })
   const inputHash = handoffHash(
     JSON.stringify({
       prompt,
