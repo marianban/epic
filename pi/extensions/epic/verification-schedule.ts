@@ -82,6 +82,27 @@ function cycleWork(
   return work
 }
 
+/** Recheck outstanding failures after any other repair, including across resume.
+ * Replace items instead of mutating the targets retained in historical cycles. */
+export function refreshQueuedCriteria(record: TaskVerificationRecord): void {
+  const { schedule } = record
+  if (schedule.repairInvocationId || schedule.phase !== 'targeted') return
+  const revision = record.invocations.filter(i => i.kind === 'repair').length
+  const currentFailures = new Set<string>()
+  for (const cycle of record.cycles) {
+    if (!cycle.completed || cycle.invalidated || cycle.candidateRevision !== revision) continue
+    for (const evidence of cycle.evidence) {
+      if (evidence.outcome === 'fail' || evidence.outcome === 'likely-fail')
+        currentFailures.add(evidence.criterionId)
+    }
+  }
+  schedule.queue = schedule.queue.map(item =>
+    item.kind === 'criterion' && item.action === 'repair' && !currentFailures.has(item.id)
+      ? { ...item, action: 'verify', feedback: 'Recheck this criterion on the current revision before considering repair.' }
+      : item
+  )
+}
+
 export function selectedPlan(
   plan: VerificationPlan,
   item: VerificationWorkItem
@@ -177,6 +198,7 @@ export function processVerificationCycle(
     : schedule.finalRequired
       ? 'final_full'
       : 'done'
+  refreshQueuedCriteria(record)
 }
 
 export function repairInstructions(item: VerificationWorkItem): string {

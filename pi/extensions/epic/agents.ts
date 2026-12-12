@@ -1,3 +1,4 @@
+import { packageSkillPrompt, type AgentSkills } from './package-skills.ts'
 import { AgentUsageCollector } from './agent-usage.ts'
 import { AgentRunFailure } from './agent-run-failure.ts'
 import { spawn } from 'node:child_process'
@@ -32,6 +33,7 @@ export interface AgentRunResult {
   model?: string
 }
 export interface AgentRunOptions {
+  packageSkills?: AgentSkills
   acceptancePlan?: AcceptancePlanContext
   onPlanSubmission?: OnPlanSubmission
   agentRunDirectory: string
@@ -328,7 +330,11 @@ export async function runAgent(
   const timeoutMs = options.timeoutMs
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
     throw new Error(`Agent timeout must be a positive integer: ${timeoutMs}`)
-  const systemPrompt = await readPrompt(root, profile.systemPromptPath)
+  let systemPrompt = await readPrompt(root, profile.systemPromptPath)
+  if (options.packageSkills?.length) {
+    if (!profile.tools.includes('read')) throw new Error(`${role} needs the read tool for package skills.`)
+    systemPrompt += '\n\n' + packageSkillPrompt(options.packageSkills)
+  }
   // The guard belongs to the loaded extension package, not necessarily to the
   // target repository. This allows `pi -e /path/to/epic/index.ts` to run
   // against an otherwise empty repository.
@@ -351,6 +357,7 @@ export async function runAgent(
   ]
   if (options.bridge) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'verifier-tools.ts'))
   if (options.acceptancePlan) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'acceptance-planner-tools.ts'))
+  for (const skill of options.packageSkills ?? []) args.push('--skill', skill.directory)
   if (profile.provider) args.push('--provider', profile.provider)
   if (profile.model) args.push('--model', profile.model)
   if (profile.thinking) args.push('--thinking', profile.thinking)

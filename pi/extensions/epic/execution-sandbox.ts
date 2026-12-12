@@ -65,6 +65,7 @@ function executionSandboxConfig(root: string): SandboxRuntimeConfig {
         getAgentDir(),
       ],
       denyWrite: [
+        path.join(getAgentDir(), 'package-skills'),
         path.join(repositoryRoot, '.git'),
         path.join(repositoryRoot, '.pi', 'epics'),
         path.join(repositoryRoot, '.env'),

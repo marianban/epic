@@ -92,7 +92,12 @@ export interface AllowanceGrant {
   at: number
   afterInvocationId?: string
 }
+export interface ImplementationNote {
+  summary: string
+  checks: string[]
+}
 export interface AllowanceInvocation {
+  implementation?: ImplementationNote
   id: string
   kind: 'repair' | 'infrastructure'
   reason: string
@@ -135,6 +140,7 @@ export interface HumanRepairRequest {
   completed: boolean
 }
 export interface TaskVerificationRecord {
+  initialImplementation?: ImplementationNote
   formatVersion: 4
   findings: RegisteredFinding[]
   findingReviews: FindingReviewRecord[]
@@ -194,6 +200,8 @@ export interface HumanReviewReport {
 export interface VerificationOperation {
   signal: AbortSignal
   remainingMs(): number
+  taskHistory?: string
+  repair?: { record: TaskVerificationRecord; invocationId: string }
   bridge?: { url: string; token: string; invocationId: string }
 }
 export type TaskDecisionRequest =

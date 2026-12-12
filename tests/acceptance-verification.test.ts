@@ -1,3 +1,4 @@
+import { implementationNote, taskHistory } from '../pi/extensions/epic/task-history.ts'
 import { randomUUID } from 'node:crypto'
 import { reviewFailures, canRepairReviewedTask, dismissedRepairItemIds } from '../pi/extensions/epic/failure-review.ts'
 import { failureReviewItems } from '../pi/extensions/epic/dashboard/failure-review-items.ts'
@@ -1604,6 +1605,7 @@ async function pendingFinalFixture(t: TestContext) {
   record.schedule.phase = 'targeted'
   record.schedule.queue = [{ id: 'T1:AC1', criterionId: 'T1:AC1', kind: 'criterion', action: 'repair', feedback: 'Observed defect' }]
   record.report.criteria[0].evidence[0].outcome = 'fail'
+  record.cycles[0].evidence = structuredClone(record.report.criteria[0].evidence)
   record.report.readiness = 'issues_remaining'
   record.report.unresolved = ['good', 'problem:1', 'problem:2', 'check:full', 'verification:final_full']
   record.report.problems = ['Pending repair: T1:AC1. Internal queue details.', 'Final full verification remains incomplete.']
@@ -2392,7 +2394,7 @@ for (const regression of [false, true]) {
     const record = await f.store.read()
     assert.deepEqual(record.cycles.map(c => [c.kind, c.evidence.map(e => e.obligationId)]), [
       ['initial_full', ['file-0', 'file-1', 'file-2']],
-      ['targeted', ['file-0']], ['targeted', ['file-1']],
+      ['targeted', ['file-0']], ['targeted', ['file-1']], ['targeted', ['file-1']],
       ['final_full', ['file-0', 'file-1', 'file-2']],
       ...(regression ? [['targeted', ['file-2']], ['final_full', ['file-0', 'file-1', 'file-2']]] : []),
     ])
@@ -2599,6 +2601,8 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
       return originalOpen.call(BrowserExecution, input)
     })
     f.dependencies.explore = async (_state, _plan, operation) => {
+      assert.match(operation.taskHistory ?? '', /browser_setup/)
+      assert.doesNotMatch(operation.taskHistory ?? '', /No defects/)
       assert.ok(operation.bridge)
       const headers = { authorization: `Bearer ${operation.bridge.token}` }
       const response = await fetch(operation.bridge.url, { method: 'POST', headers,
@@ -2621,6 +2625,7 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
     let reviews = 0
     f.dependencies.reviewEvidence = async (...args) => {
       reviews++
+      assert.match(args[2].taskHistory ?? '', /No defects/)
       assert.equal(args[1].probes?.length, 1)
       assert.equal(args[1].evidence[0].obligationId, 'layout')
       assert.equal((await f.store.read()).cycles.at(-1)?.review, undefined)
@@ -2731,6 +2736,82 @@ const layoutFinding = (id: string, message: string) => ({
   id, severity: 'major' as const, category: 'layout', file: 'src/styles.css', message,
   failureScenario: 'Canvas is distorted after resize', requiredFix: 'Preserve FIT geometry',
   affectedPaths: ['src/styles.css'], repairPaths: ['src/styles.css'],
+})
+
+test('a finding repair rechecks the stale criterion without undoing the fix or charging another attempt', async t => {
+  const f = await fixture(t, 1)
+  const file = path.join(f.root, 'candidate.txt')
+  await fs.writeFile(file, 'grid')
+  f.record.initialImplementation = { summary: 'Grid centering', checks: [] }
+  await f.store.write(f.record)
+  f.dependencies.createFindingId = () => 'layout'
+  const review = f.dependencies.review
+  const histories: string[] = []
+  f.dependencies.review = async (state, cycle, operation, context) => {
+    histories.push(operation.taskHistory ?? '')
+    if (cycle.kind === 'initial_full') return { state, result: {
+      passed: false, summary: 'Canvas offset', acceptanceCriteria: [], reconciliation: [],
+      findings: [layoutFinding('new:1', 'Conflicting centering rules')],
+    } }
+    return review(state, cycle, operation, context)
+  }
+  const repairs: string[] = []
+  f.dependencies.repair = async (state, _feedback, operation) => {
+    assert.ok(operation.repair)
+    const invocation = operation.repair.record.invocations.at(-1)
+    assert.ok(invocation)
+    repairs.push(operation.taskHistory ?? '')
+    const first = repairs.length === 1
+    invocation.implementation = implementationNote({
+      summary: first ? 'Added flex centering' : 'Removed flex centering',
+      checks: ['check-layout'],
+    })
+    await fs.writeFile(file, first ? 'flex' : 'good')
+    return state
+  }
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const saved = await f.store.read()
+  assert.deepEqual(saved.cycles.map(c => [c.target?.id, c.target?.action, c.candidateRevision]), [
+    [undefined, undefined, 0], ['T1:AC1', 'repair', 1], ['review:layout', 'repair', 2],
+    ['T1:AC1', 'verify', 2], [undefined, undefined, 2],
+  ])
+  assert.equal(saved.cycles[3].repairInvocationId, undefined)
+  assert.equal(saved.report?.readiness, 'verified')
+  assert.equal(saved.report.usage.repairs, 2)
+  assert.match(repairs[0], /Grid centering/)
+  assert.match(repairs[1], /Added flex centering/)
+  assert.match(repairs[1], /Conflicting centering rules/)
+  assert.match(histories[1], /Removed flex centering/)
+  assert.match(histories[2], /layout resolved Fixture repair completed/)
+  const verifier = taskHistory(saved, 'verifier')
+  assert.match(verifier, /T1:AC1 .* fail/)
+  assert.doesNotMatch(verifier, /Conflicting centering rules|Fixture repair completed|check-layout/)
+  assert.match(taskHistory(saved, 'implementer'), /layout resolved Fixture repair completed/)
+})
+
+test('implementation history is bounded, redacted and validated on ledger read', async t => {
+  const f = await fixture(t)
+  const note = implementationNote({ summary: 'token=private ' + 'x'.repeat(12000), checks: ['test password=hidden'] })
+  f.record.initialImplementation = note
+  assert.doesNotMatch(JSON.stringify(note), /private|hidden/)
+  for (let i = 0; i < 20; i++) f.record.invocations.push({
+    id: String(i), kind: 'repair', repairItemId: 'item-' + i, at: i, completed: true,
+    reason: 'sensitive raw feedback', implementation: note,
+  })
+  const history = taskHistory(f.record, 'reviewer')
+  assert.ok(history.length < 8500)
+  assert.match(history, /Earlier entries omitted/)
+  assert.match(history, /Revision 20/)
+  assert.doesNotMatch(history, /sensitive raw feedback/)
+  f.record.invocations[0].implementation = { summary: 'Earlier attempt on this item', checks: [] }
+  f.record.invocations.push({ id: 'pending', kind: 'repair', completed: false, at: 21, reason: 'Retry', repairItemId: 'item-0' })
+  const repairHistory = taskHistory(f.record, 'implementer')
+  assert.match(repairHistory, /Earlier attempt on this item/)
+  assert.match(repairHistory, /current revision 20/)
+  assert.doesNotMatch(repairHistory, /Revision 21/)
+  f.record.invocations[0].implementation = { summary: '', checks: [] }
+  await f.store.write(f.record)
+  await assert.rejects(f.store.read(), /Invalid implementation history/)
 })
 
 test('stable findings reconcile rewording, duplicates and shared fixes before the final full pass', async t => {

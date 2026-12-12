@@ -81,6 +81,7 @@ function configuration(): ResolvedEpicConfiguration {
         settleTimeoutMs: 500,
       },
     },
+    packageSkills: {},
     agents: {},
   }
 }
@@ -541,6 +542,8 @@ test('failed interrupted implementation retries while preserving planned and too
     const next = await services(calls).implement(state)
 
     assert.deepEqual(calls, ['implementer'])
+    const ledger = JSON.parse(await fs.readFile(taskVerificationPath(next), 'utf8'))
+    assert.deepEqual(ledger.initialImplementation, { summary: 'Implemented the task.', checks: [] })
     assert.equal(next.implementationAttempt, 1)
     assert.equal(
       await fs.readFile(path.join(root, 'package.json'), 'utf8'),

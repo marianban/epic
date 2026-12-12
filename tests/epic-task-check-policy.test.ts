@@ -58,6 +58,7 @@ function configuration(
         settleTimeoutMs: 500,
       },
     },
+    packageSkills: {},
     agents: {},
   }
 }

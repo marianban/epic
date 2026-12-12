@@ -28,6 +28,14 @@
       "settleTimeoutMs": 500
     }
   },
+  "packageSkills": {
+    "phaser": {
+      "directory": "skills",
+      "planningVersion": "4.3.0",
+      "required": ["phaser4-core"],
+      "agents": ["planner", "plan-reviewer", "task-planner", "implementer", "reviewer"]
+    }
+  },
   "agents": {
     "handoff-writer": {
       "provider": "openai-codex",

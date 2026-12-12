@@ -388,7 +388,15 @@ export interface EpicEvent {
   payload: Record<string, unknown>
 }
 
+export interface PackageSkillConfig {
+  directory: string
+  planningVersion?: string
+  required: string[]
+  agents: AgentRole[]
+}
+
 export interface EpicConfig {
+  packageSkills?: Record<string, PackageSkillConfig>
   inspector?: {
     enabled?: boolean
     port?: number
@@ -421,6 +429,7 @@ export interface EpicConfig {
   agents?: Partial<Record<AgentRole, Partial<AgentProfile>>>
 }
 export interface ResolvedEpicConfiguration {
+  packageSkills: Record<string, PackageSkillConfig>
   inspector: { enabled: boolean; port: number; autoOpen: boolean }
   agentTimeoutMs: number
   commandTimeoutMs: number

@@ -157,3 +157,34 @@ test('planner invocation collects a successful tool-only submission after a prov
   assert.equal(result.acceptancePlan?.plan?.version, 3)
   assert.equal(result.acceptancePlan?.plan?.criterionVersion, 2)
 })
+
+test('read-only planner receives cached skill directories and required reading', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'planner-skills-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const prompt = path.join(root, 'prompt.md')
+  await fs.writeFile(prompt, 'Plan the game.')
+  const directory = path.join(root, 'cached skills')
+  const core = path.join(directory, 'phaser4-core/SKILL.md')
+  t.mock.method(SandboxManager, 'checkDependencies', () => ({ errors: [], warnings: [] }))
+  t.mock.method(SandboxManager, 'initialize', async () => undefined)
+  t.mock.method(SandboxManager, 'isSandboxingEnabled', () => true)
+  t.mock.method(SandboxManager, 'reset', async () => undefined)
+  const wrap = t.mock.method(SandboxManager, 'wrapWithSandbox', async (invocation: string) => {
+    assert.ok(invocation.includes(`'--skill' '${directory}'`))
+    const file = /'--append-system-prompt' '([^']+)'/.exec(invocation)?.[1]
+    assert.ok(file)
+    const instructions = await fs.readFile(file, 'utf8')
+    assert.match(instructions, /Plan the game\./)
+    assert.match(instructions, /phaser@4\.3\.0/)
+    assert.ok(instructions.includes(core))
+    return quoteProcessInvocation(process.execPath, ['-e', 'process.exit(0)'])
+  })
+  await runAgent(root, 'planner', 'Plan', {
+    agentRunDirectory: root,
+    timeoutMs: 5000,
+    packageSkills: [{ spec: 'phaser@4.3.0', directory, requiredFiles: [core] }],
+  }, {
+    role: 'planner', systemPromptPath: prompt, tools: ['read'], readOnly: true,
+  })
+  assert.equal(wrap.mock.callCount(), 1)
+})

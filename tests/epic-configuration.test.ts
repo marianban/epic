@@ -27,6 +27,7 @@ test('configuration resolves documented defaults once at the composition boundar
           settleTimeoutMs: 500,
         },
       },
+      packageSkills: {},
       agents: {},
     })
   } finally {

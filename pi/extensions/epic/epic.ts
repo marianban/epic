@@ -1,3 +1,4 @@
+import { resolvePackageSkills } from './package-skills.ts'
 import { canRepairReviewedTask } from './failure-review.ts'
 import { acceptancePlanningFailureMessage } from './acceptance-planning-recovery.ts'
 import * as fs from 'node:fs/promises'
@@ -126,6 +127,7 @@ export async function startEpic(
   const configuration = await resolveEpicConfiguration(root)
   const seed = createEpicState(root, epic.trim(), systemClock.now(), configuration)
   await withActiveEpicOperation(seed.domain.epicId, async () => {
+    await resolvePackageSkills(root, configuration, undefined, ctx.signal)
     const runtime = await createEpicRuntime(
       seed.domain,
       seed.metadata,

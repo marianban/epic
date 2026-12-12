@@ -1,3 +1,4 @@
+import { taskHistory } from './task-history.ts'
 import { dismissedRepairItemIds } from './failure-review.ts'
 import { canRepairItem } from './repair-allowance.ts'
 import type { BrowserProbeLimits } from './browser-evidence-types.ts'
@@ -5,6 +6,7 @@ import { appendEvent } from './persistence.ts'
 import { executeVerificationCycle } from './verification-cycle.ts'
 import {
   processVerificationCycle,
+  refreshQueuedCriteria,
   selectedPlan,
   repairInstructions,
   deferExhaustedRepair,
@@ -99,6 +101,11 @@ export async function runTaskVerification(
       return remaining
     },
   }
+  const repairOperation = (invocationId: string): VerificationOperation => ({
+    ...operation,
+    repair: { record, invocationId },
+    taskHistory: taskHistory(record, 'implementer'),
+  })
   const timer = dependencies.timer.setTimeout(
     () => controller.abort(new Error('Task verification deadline exhausted.')),
     Math.max(1, store.remaining(record))
@@ -154,6 +161,7 @@ export async function runTaskVerification(
     } else if (latest?.completed && schedule.processedCycleId !== latest.id) {
       processVerificationCycle(record, latest)
     }
+    refreshQueuedCriteria(record)
     // An explicit resume from a completed report performs fresh verification.
     if (previouslyFinished && schedule.phase === 'done')
       schedule.phase = record.invocations.some((i) => i.kind === 'repair')
@@ -177,7 +185,7 @@ export async function runTaskVerification(
         'human:requested',
         pending
       )
-      state = await dependencies.repair(state, pending.feedback, operation)
+      state = await dependencies.repair(state, pending.feedback, repairOperation(invocationId))
       record.state = state
       const invocation = record.invocations.find((i) => i.id === invocationId)
       if (!invocation)
@@ -252,7 +260,7 @@ export async function runTaskVerification(
           )
           if (!charged)
             throw new Error('Charged repair invocation disappeared.')
-          state = await dependencies.repair(state, charged.reason, operation)
+          state = await dependencies.repair(state, charged.reason, repairOperation(charged.id))
           record.state = state
           charged.completed = true
           await store.write(record)

@@ -1,3 +1,4 @@
+import { implementationNote } from './task-history.ts'
 import { validateFindingHistory } from './finding-reconciliation.ts'
 import { canRepairItem, repairItemUsage } from './repair-allowance.ts'
 import { assertConclusionReview } from './browser-conclusion-review.ts'
@@ -111,6 +112,7 @@ export class VerificationStore {
       throw new Error('Incomplete persisted verification deadline.')
     if (value.criterionVersion < 1 || value.timeAllowanceMs <= 0)
       throw new Error('Invalid criterion version or time allowance.')
+    if (value.initialImplementation !== undefined) implementationNote(value.initialImplementation)
     const ids = new Set<string>()
     for (const invocation of value.invocations) {
       if (
@@ -127,6 +129,10 @@ export class VerificationStore {
         ? typeof invocation.repairItemId !== 'string' || !invocation.repairItemId.trim()
         : invocation.repairItemId !== undefined)
         throw new Error('Invalid persisted repair item identity.')
+      if (invocation.implementation !== undefined) {
+        if (invocation.kind !== 'repair') throw new Error('Unexpected infrastructure implementation history.')
+        implementationNote(invocation.implementation)
+      }
       ids.add(invocation.id)
     }
     if (

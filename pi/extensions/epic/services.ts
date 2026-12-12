@@ -1,3 +1,4 @@
+import { resolvePackageSkills } from './package-skills.ts'
 import { renderPrompt } from './prompt-template.ts'
 import { AgentRunFailure } from './agent-run-failure.ts'
 import { findingReviewInstructions } from './finding-reconciliation.ts'
@@ -74,6 +75,7 @@ import { resolveAgentProfile } from './agent-profiles.ts'
 import { currentManualReview } from './manual-review.ts'
 import { prepareTaskHandoff, withTaskHandoff } from './task-handoff.ts'
 import { taskContentFingerprint } from './task-fingerprint.ts'
+import { implementationNote } from './task-history.ts'
 import { getTaskDiff, hashTaskDiff, summarizeDiff } from './diff.ts'
 import {
   assertCleanWorktree,
@@ -340,10 +342,8 @@ export function createEpicServices(
     planning?: AcceptancePlanInvocation
   ): Promise<AgentRunResult> => {
     prompt = await withTaskHandoff(state, role, prompt)
+    if (operation?.taskHistory) prompt += operation.taskHistory
     const profile = resolveAgentProfile(role, configuration)
-    const timeoutMs = operation
-      ? operation.remainingMs()
-      : (profile.timeoutMs ?? configuration.agentTimeoutMs)
     const agentRunDirectory = path.join(
       state.repositoryRoot,
       '.pi',
@@ -396,13 +396,22 @@ export function createEpicServices(
     let failure: unknown
     try {
       try {
+        const packageSkills = await resolvePackageSkills(
+          state.repositoryRoot,
+          configuration,
+          role,
+          operation?.signal ?? ctx.signal
+        )
         result = await dependencies.runAgentActor({
+          packageSkills,
           repositoryRoot: state.repositoryRoot,
           agentRunDirectory,
           role,
           prompt,
           profile,
-          timeoutMs,
+          timeoutMs: operation
+            ? operation.remainingMs()
+            : (profile.timeoutMs ?? configuration.agentTimeoutMs),
           signal: operation?.signal ?? ctx.signal,
           bridge: operation?.bridge,
           acceptancePlan: planning?.context,
@@ -860,7 +869,7 @@ export function createEpicServices(
         taskVerificationPath(state),
         clock
       )
-      const verificationRecord = await verificationStore.initialize(state)
+      const verificationRecord = operation?.repair ? operation.repair.record : await verificationStore.initialize(state)
       verificationRecord.state = state
       await verificationStore.write(verificationRecord)
       const baselineSha = state.taskBaselineSha
@@ -887,6 +896,12 @@ export function createEpicServices(
           parseJsonResponse<unknown>(run.output, 'implementer'),
           task.requiredChecks.includes('browser-smoke')
         )
+        const note = implementationNote(result)
+        if (operation?.repair) {
+          const invocation = verificationRecord.invocations.find(i => i.id === operation.repair?.invocationId)
+          if (invocation?.kind !== 'repair') throw new Error('Missing repair invocation for implementation history.')
+          invocation.implementation = note
+        } else if (!feedback) verificationRecord.initialImplementation = note
         devServer = result.devServer
       }
       await validateTaskDelta(

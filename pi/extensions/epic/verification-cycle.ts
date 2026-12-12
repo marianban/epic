@@ -1,3 +1,4 @@
+import { taskHistory } from './task-history.ts'
 import { findingReviewContext, reconcileFindings } from './finding-reconciliation.ts'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -213,7 +214,7 @@ export async function executeVerificationCycle(
                 await dependencies.explore(
                   state,
                   plan,
-                  { ...operation, bridge: { ...bridge, invocationId } },
+                  { ...operation, taskHistory: taskHistory(record, 'verifier'), bridge: { ...bridge, invocationId } },
                   errors
                 )
                 const validated = await validateAcceptanceEvidence(
@@ -323,7 +324,7 @@ export async function executeVerificationCycle(
       try {
         const context = findingReviewContext(record.findings, undefined)
         const reviewed = await retry(() =>
-          dependencies.reviewEvidence(state, cycle, operation, context)
+          dependencies.reviewEvidence(state, cycle, { ...operation, taskHistory: taskHistory(record, 'reviewer') }, context)
         )
         state = reviewed.state
         const accepted = await acceptReview(reviewed.result, context, 'evidence')
@@ -357,7 +358,7 @@ export async function executeVerificationCycle(
         operation.remainingMs()
         const context = findingReviewContext(record.findings, cycle.target?.kind === 'semantic' ? cycle.target.id.slice('review:'.length) : undefined)
         const reviewed = await retry(() =>
-          dependencies.review(state, cycle, operation, context)
+          dependencies.review(state, cycle, { ...operation, taskHistory: taskHistory(record, 'reviewer') }, context)
         )
         state = reviewed.state
         cycle.review = await acceptReview(reviewed.result, context, 'semantic')

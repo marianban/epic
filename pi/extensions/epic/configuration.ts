@@ -1,3 +1,4 @@
+import { validatePackageSkills } from './package-skill-config.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import type { EpicConfig, ResolvedEpicConfiguration } from './types.ts'
@@ -102,6 +103,7 @@ export async function resolveEpicConfiguration(root: string): Promise<ResolvedEp
   const inspectorPort = positiveInteger(inspector.port, 'inspector.port', 8080)
   if (inspectorPort > 65535) throw new Error('Invalid epic configuration inspector.port: expected a TCP port.')
   return {
+    packageSkills: validatePackageSkills(config.packageSkills),
     inspector: { enabled: optionalBoolean(inspector.enabled, 'inspector.enabled', false), port: inspectorPort, autoOpen: optionalBoolean(inspector.autoOpen, 'inspector.autoOpen', true) },
     agentTimeoutMs: positiveInteger(config.agentTimeoutMs, 'agentTimeoutMs', 300_000), commandTimeoutMs: positiveInteger(config.commandTimeoutMs, 'commandTimeoutMs', 120_000), maxOutputBytes: positiveInteger(config.maxOutputBytes, 'maxOutputBytes', 20_000), maxScoutRounds: positiveInteger(config.maxScoutRounds, 'maxScoutRounds', 3), maxAcceptancePlanRepairs: nonNegativeInteger(config.maxAcceptancePlanRepairs, 'maxAcceptancePlanRepairs', 4), maxRepairsPerItem: nonNegativeInteger(config.maxRepairsPerItem, 'maxRepairsPerItem', 3), maxTaskInfrastructureRetries: nonNegativeInteger(config.maxTaskInfrastructureRetries, 'maxTaskInfrastructureRetries', 1), taskVerificationTimeoutMs: positiveInteger(config.taskVerificationTimeoutMs, 'taskVerificationTimeoutMs', 1_800_000), maxTaskPlanRepairs: positiveInteger(config.maxTaskPlanRepairs, 'maxTaskPlanRepairs', 2), checks: { ...checks(config.checks), browserSmoke: browserSmoke(config.checks?.browserSmoke) }, agents: agents(config.agents),
   }
