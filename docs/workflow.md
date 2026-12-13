@@ -7,59 +7,56 @@ An epic runs one task at a time. You approve the overall plan, review each task 
 | Start a run in the current project | `/epic <epic>` with a description of the work |
 | Check the active run and its next action | `/epic-status` |
 | Revise or approve a plan or task | Edit the Markdown file, save it, then select **Continue** |
-| Accept results, request fixes or extend verification | [Review the results](#review-the-results) and check the **Continue** label |
+| Accept results, request fixes or extend verification | [4. Review the results](#4-review-the-results) and check the **Continue** label |
 | Retry a paused operation or reopen the dashboard | [Check the recovery instructions](#resume-a-run) before using `/epic-resume` |
 
 **Check the proposed Git commit before resuming.** If the dashboard proposes a new HEAD, `/epic-resume` accepts that specific commit.
 
 ## Workflow overview
 
-Across these diagrams, a titled group summarizes a phase. Follow the matching link for the detailed diagram.
+The overview groups the workflow into five phases. In the detailed diagrams, a box with double vertical edges points to the numbered section that explains that step.
 
-[Start and review the plan](#start-and-review-the-plan) · [Review each task](#review-each-task) · [Verify and repair](#verify-and-repair) · [Process repair queue](#how-the-queue-works) · [Review the results](#review-the-results) · [Checkpoint and finish](#checkpoint-and-finish)
+[1. Start and review the plan](#1-start-and-review-the-plan) · [2. Review each task](#2-review-each-task) · [3. Verify and repair](#3-verify-and-repair) · [3.1 Process repair queue](#31-process-repair-queue) · [4. Review the results](#4-review-the-results) · [5. Checkpoint and finish](#5-checkpoint-and-finish)
 
 ```mermaid
 flowchart TD
-    subgraph Planning["Start and review the plan"]
+    subgraph Planning["1. Start and review the plan"]
         Start["Start epic and scout repository"] --> Plan["Review plan and request revisions as needed"]
         Plan -->|Approve| Tasks["Create tasks and checkpoint the plan"]
     end
 
-    subgraph TaskReview["Review each task"]
+    subgraph TaskReview["2. Review each task"]
         Task["Review current task and request revisions as needed"]
         Task -->|Approve| Implement["Plan acceptance scenarios, then implement"]
     end
 
-    subgraph Verification["Verify and repair"]
+    subgraph Verification["3. Verify and repair"]
         Checks["Run required checks and collect evidence"] -->|Prerequisites pass| Independent["Review independently"]
-        subgraph RepairQueue["Process repair queue"]
-            Queue["Recheck or repair eligible items"] --> Pass["Run any pending full task pass"]
-        end
-        Independent --> Queue
+        Independent --> Queue[["3.1 Process repair queue"]]
         Checks -->|Prerequisite fails| Queue
     end
 
-    subgraph ResultsReview["Review the results"]
+    subgraph ResultsReview["4. Review the results"]
         Results{"Any listed failures?"} -->|Yes| Failures["Failure Review Steps"]
         Results -->|No| Manual["Manual Review Steps"]
         Failures -->|All pass, continue| Manual
     end
 
-    subgraph Completion["Checkpoint and finish"]
+    subgraph Completion["5. Checkpoint and finish"]
         Save["Write handoff and checkpoint task"] -->|Last task| Final["Run epic-wide checks"]
         Final -->|Pass| Done["Epic complete"]
     end
 
     Tasks --> Task
     Implement --> Checks
-    Pass --> Results
+    Queue --> Results
     Failures -->|Request fixes or add time| Queue
     Manual -->|Request fixes or add time| Queue
     Manual -->|All pass, approve task| Save
     Save -->|More tasks| Task
 ```
 
-## Start and review the plan
+## 1. Start and review the plan
 
 Run `/epic <epic>` from the project root with no active epic. Use an existing Git worktree with a configured Git identity. Project settings live in `.pi/epic.config.json`. See the [configuration example](../pi/epic.config.example.json) and [optional package skills](#package-skills).
 
@@ -78,11 +75,7 @@ flowchart TD
     Correct --> Validate
     Validate -->|No attempts left| Pause["Pause for recovery"]
     Validate -->|Yes| Git["Run Git preflight and checkpoint the plan and tasks"]
-    subgraph TaskReview["Review each task"]
-        Task["Review the current task and request revisions as needed"]
-        Task -->|Approve| Implement["Plan acceptance scenarios, then implement"]
-    end
-    Git -->|First task| Task
+    Git -->|First task| Task[["2. Review each task"]]
 ```
 
 The extension prepares configured skills, then saves the request as `Epic.md` under `.pi/epics/runs/<epic-id>/`. All artifact paths below are relative to that run folder. The Scout inspects the repository without changing it. The Planner writes `plan.md` and can request more evidence within `maxScoutRounds` (default 3).
@@ -93,7 +86,7 @@ The extension prepares configured skills, then saves the request as `Epic.md` un
 
 Git preflight checks the worktree and identity, ensures diagnostic artifacts are untracked and updates managed `.gitignore` rules. The extension records the approved plan and tasks in a tagged Git checkpoint.
 
-## Review each task
+## 2. Review each task
 
 Open the current task file, starting with `tasks/task-001.md`. Use the same `R:` and **Continue** process as for the plan. Task revisions preserve the acceptance criteria. Once you approve, the extension freezes those criteria.
 
@@ -116,15 +109,7 @@ flowchart TD
     Reset --> Plan
     Validate -->|Yes| Save["Save the validated plan"]
     Save --> Implement["Implement the task in the sandbox"]
-    subgraph Verification["Verify and repair"]
-        Checks["Run required checks and collect evidence"] -->|Prerequisites pass| Independent["Review independently"]
-        subgraph RepairQueue["Process repair queue"]
-            Queue["Recheck or repair eligible items"] --> Pass["Run any pending full task pass"]
-        end
-        Independent --> Queue
-        Checks -->|Prerequisite fails| Queue
-    end
-    Implement --> Checks
+    Implement --> Verify[["3. Verify and repair"]]
 ```
 
 An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Each criterion can have several obligations, each describing an expected result and how to check it. The extension validates the schema and meaning of the plan locally. Only a valid tool submission can start implementation.
@@ -136,9 +121,9 @@ An independent Verification Planner submits a complete set of scenarios through 
 
 The extension saves the validated plan before the sandboxed Implementer makes changes.
 
-## Verify and repair
+## 3. Verify and repair
 
-The initial pass builds the [repair queue](#how-the-queue-works). A failed prerequisite blocks later checks, while a failed criterion still lets the extension collect evidence for the others.
+The initial pass builds the [repair queue](#31-process-repair-queue). A failed prerequisite blocks later checks, while a failed criterion still lets the extension collect evidence for the others.
 
 ```mermaid
 flowchart TD
@@ -148,19 +133,11 @@ flowchart TD
     Browser -->|No| Evidence["Collect evidence for all planned criteria"]
     Ready -->|Yes| Evidence
     Evidence --> Review["Review implementation and raw evidence independently"]
-    subgraph RepairQueue["Process repair queue"]
-        Queue["Recheck or repair eligible items"] --> Pass["Run any pending full task pass"]
-    end
-    Review --> Queue
+    Review --> Queue[["3.1 Process repair queue"]]
     Fast -->|No| Queue
     Full -->|No| Queue
     Ready -->|Application failure| Queue
-    subgraph ResultsReview["Review the results"]
-        Results{"Any listed failures?"} -->|Yes| Failures["Failure Review Steps"]
-        Results -->|No| Manual["Manual Review Steps"]
-        Failures -->|All pass, continue| Manual
-    end
-    Pass --> Results
+    Queue --> Results[["4. Review the results"]]
 ```
 
 1. **Run required checks.** Fast checks run before full checks. A failed suite blocks later stages. Deferred checks run at the end of the epic.
@@ -168,9 +145,9 @@ flowchart TD
 3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It runs commands, scripted browser scenarios and independent browser probes. Human-only obligations wait for your review.
 4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The extension combines open findings, required checks and criterion results into a work queue.
 
-### How the queue works
+### 3.1 Process repair queue
 
-This diagram expands **Process repair queue** in the [workflow overview](#workflow-overview) and [Verify and repair](#verify-and-repair). When no eligible work remains and no full task pass is pending, you [review the results](#review-the-results).
+This diagram expands **Process repair queue** in the [workflow overview](#workflow-overview) and [3. Verify and repair](#3-verify-and-repair). When no eligible work remains and no full task pass is pending, you [review the results](#4-review-the-results).
 
 ```mermaid
 flowchart TD
@@ -187,12 +164,7 @@ flowchart TD
     Queue -->|None| Pending{"Full task pass pending?"}
     Pending -->|Yes| Full["Recheck all criteria and repeat full review"]
     Full --> Update
-    subgraph ResultsReview["Review the results"]
-        Results{"Any listed failures?"} -->|Yes| Failures["Failure Review Steps"]
-        Results -->|No| Manual["Manual Review Steps"]
-        Failures -->|All pass, continue| Manual
-    end
-    Pending -->|No| Results
+    Pending -->|No| Results[["4. Review the results"]]
 ```
 
 - **Current failures** include observed contradictions even when the cause is uncertain. Failed prerequisites take priority. The Implementer investigates the application and the probe, identifies a concrete defect before editing code and supplies evidence for any infrastructure diagnosis.
@@ -235,7 +207,7 @@ For `agent_browser` obligations, an independent Verifier explores through the br
 
 `browser_verify` returns the duration in milliseconds, dimensions and approximate action timings. `browser_video_frames` takes a probe ID and up to 12 distinct millisecond offsets per call. It saves timestamped PNGs alongside the probe without replaying it. The report links to the video and identifies extracted and cited frames.
 
-## Review the results
+## 4. Review the results
 
 Read the current report, including any pending final task pass and why it stopped. The report is immutable. Your decisions and observations attach to that report.
 
@@ -246,22 +218,15 @@ flowchart TD
     Report -->|No| Manual["Manual Review Steps"]
     Failures -->|All marked Pass| Continue["Continue to manual review"]
     Continue --> Manual
-    subgraph RepairQueue["Process repair queue"]
-        Queue["Recheck or repair eligible items"] --> Pass["Run any pending full task pass"]
-    end
-    Failures -->|Request fixes| Queue
+    Failures -->|Request fixes| Queue[["3.1 Process repair queue"]]
     Manual -->|Record a failure and request fixes| Queue
     Manual -->|All marked Pass| Pending{"Full task pass pending?"}
     Pending -->|No| Approve["Approve task"]
     Pending -->|Yes| Time["Add 15 minutes"]
     Read -->|More time offered and selected| Time
     Time -->|Resume verification| Queue
-    Pass -->|New report| Read
-    subgraph Completion["Checkpoint and finish"]
-        Save["Write handoff and checkpoint task"] -->|Last task| Final["Run epic-wide checks"]
-        Final -->|Pass| Done["Epic complete"]
-    end
-    Approve --> Save
+    Queue -->|New report| Read
+    Approve --> Save[["5. Checkpoint and finish"]]
 ```
 
 1. **Failure Review Steps** appear only for observed application defects, failed checks and application smoke failures. Infrastructure issues, missing evidence and queue status stay in the report. Request fixes or mark every finding **Pass** and choose **Continue to manual review**. This saves your decisions and closes failure review for this report.
@@ -283,32 +248,17 @@ The dashboard selects the action based on the current report and your decisions.
 
 A pending full task pass blocks approval. If you request fixes during manual review, findings already marked **Pass** stay out of automatic repairs. A new report starts a fresh review with its own findings and manual checklist.
 
-## Checkpoint and finish
+## 5. Checkpoint and finish
 
 ```mermaid
 flowchart TD
     Validate["Validate changes and the accepted report"] --> Write["Write the cumulative handoff"]
     Write --> Check{"Changes and report still valid?"}
-    subgraph Verification["Verify and repair"]
-        Checks["Run required checks and collect evidence"] -->|Prerequisites pass| Independent["Review independently"]
-        subgraph RepairQueue["Process repair queue"]
-            Queue["Recheck or repair eligible items"] --> Pass["Run any pending full task pass"]
-        end
-        Independent --> Queue
-        Checks -->|Prerequisite fails| Queue
-    end
-    subgraph ResultsReview["Review the results"]
-        Read["Review any failures"] --> Manual["Complete manual review"]
-    end
-    Check -->|Application changed| Checks
-    Pass --> Read
-    Manual -->|Task approved again| Validate
+    Check -->|Application changed| Verify[["3. Verify and repair"]]
+    Verify --> Results[["4. Review the results"]]
+    Results -->|Task approved again| Validate
     Check -->|Yes| Save["Checkpoint task and handoff in Git"]
-    subgraph TaskReview["Review each task"]
-        Task["Review the current task and request revisions as needed"]
-        Task -->|Approve| Implement["Plan acceptance scenarios, then implement"]
-    end
-    Save -->|More tasks| Task
+    Save -->|More tasks| Task[["2. Review each task"]]
     Save -->|Last task| Final["Run epic-wide checks including deferred checks"]
     Final -->|Fail| Pause["Pause and report the failure"]
     Pause -->|/epic-resume| Final
