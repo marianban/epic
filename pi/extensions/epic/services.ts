@@ -737,6 +737,7 @@ export function createEpicServices(
       return prepareAcceptancePlan(state, {
         clock,
         repairLimit: state.maxAcceptancePlanRepairs,
+        retryLimit: configuration.maxAcceptancePlanRetries,
         initialize: () => store.initialize(state),
         write: (record) => store.write(record),
         persistPlan: (plan) => persistImmutableJsonArtifact(state, `reviews/${randomUUID()}-verification-plan.json`, plan),

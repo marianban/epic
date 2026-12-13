@@ -410,6 +410,7 @@ export interface EpicConfig {
   maxAcceptancePlanRepairs?: number
   maxTaskInfrastructureRetries?: number
   taskVerificationTimeoutMs?: number
+  maxAcceptancePlanRetries?: number
   maxTaskPlanRepairs?: number
   checks?: {
     fast?: string[]
@@ -439,6 +440,7 @@ export interface ResolvedEpicConfiguration {
   maxAcceptancePlanRepairs: number
   maxTaskInfrastructureRetries: number
   taskVerificationTimeoutMs: number
+  maxAcceptancePlanRetries: number
   maxTaskPlanRepairs: number
   checks: Omit<NonNullable<EpicConfig['checks']>, 'browserSmoke'> & {
     browserSmoke: {

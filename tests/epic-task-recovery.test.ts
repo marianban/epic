@@ -69,6 +69,7 @@ function configuration(): ResolvedEpicConfiguration {
     maxAcceptancePlanRepairs: 2,
     maxTaskInfrastructureRetries: 1,
     taskVerificationTimeoutMs: 30_000,
+    maxAcceptancePlanRetries: 2,
     maxTaskPlanRepairs: 2,
     checks: {
       fast: ['true'],

@@ -101,8 +101,12 @@ flowchart TD
     Validate -->|No, attempts remain| Correct["Correct the reported errors"]
     Correct --> Submit
     Validate -->|No attempts left| Pause["Pause for recovery"]
-    Plan -->|No submission| Pause
-    Pause -->|/epic-resume| Plan
+    Plan -->|No submission| Retry{"Automatic retries left?"}
+    Retry -->|Yes| Fresh["Start a fresh session with a submission reminder"]
+    Fresh --> Plan
+    Retry -->|No| Pause
+    Pause -->|/epic-resume| Reset["Reset retry and repair limits"]
+    Reset --> Plan
     Validate -->|Yes| Save["Save the validated plan"]
     Save --> Implement["Implement the task in the sandbox"]
     Implement --> Next["Verify and repair"]
@@ -112,7 +116,8 @@ An independent Verification Planner submits a complete set of scenarios through 
 
 - The planner receives all errors it can address together. Checks that depend on malformed inputs wait until those inputs are valid.
 - One session allows `1 + maxAcceptancePlanRepairs` submissions within the agent timeout, including calls Pi rejects before execution. The default and example configuration allow **4 repairs** (**5 total submissions**).
-- A missing submission or exhausted limit pauses the task. Invocation, timeout, storage and saved-criteria errors also pause it. Use `/epic-resume` after addressing the issue to start a fresh planning session.
+- If the planner finishes successfully without calling `submit_acceptance_plan`, the extension starts a fresh session with the same frozen criteria and a reminder to use the tool. A plan written in chat alone counts as no submission. By default, `maxAcceptancePlanRetries` allows **2 retries** (**3 sessions** total). Set it to `0` to pause immediately. Empty sessions consume no submission repairs.
+- Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
 
 The extension saves the validated plan before the sandboxed Implementer makes changes.
 
@@ -272,7 +277,7 @@ Use `/epic-status` to identify the current stage. Read the diagnostics, address 
 | --- | --- |
 | Package setup before run creation | Fix configuration, dependencies or npm access and retry `/epic <epic>`. |
 | Scouting, planning, revision, approval, decomposition or plan checkpoint | Use `/epic-resume` to retry the failed operation. |
-| Acceptance planning | Use `/epic-resume` for a fresh planner session. |
+| Acceptance planning | Use `/epic-resume` to start a fresh planner session with both retry and repair allowances reset. |
 | Escalated task | Use `/epic-resume` to retry task execution. |
 | Results review | `/epic-resume` uses the remaining allowance. It continues queued work or starts fresh full verification if the queue finished. Use the dashboard to grant more time or attempts. |
 | Interrupted repair | Ordinary resume does not repeat it. An explicit extension allows a fresh attempt within the limit. A completed repair resumes at verification. |

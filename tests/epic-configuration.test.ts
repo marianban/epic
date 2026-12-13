@@ -18,6 +18,7 @@ test('configuration resolves documented defaults once at the composition boundar
       maxAcceptancePlanRepairs: 4,
       maxTaskInfrastructureRetries: 1,
       taskVerificationTimeoutMs: 1_800_000,
+      maxAcceptancePlanRetries: 2,
       maxTaskPlanRepairs: 2,
       checks: {
         browserSmoke: {

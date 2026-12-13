@@ -48,6 +48,7 @@ function configuration(
     maxAcceptancePlanRepairs: 2,
     maxTaskInfrastructureRetries: 1,
     taskVerificationTimeoutMs: 2,
+    maxAcceptancePlanRetries: 2,
     maxTaskPlanRepairs: 2,
     checks: {
       ...checks,

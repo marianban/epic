@@ -10,6 +10,7 @@
   "maxOutputBytes": 20000,
   "maxRepairsPerItem": 3,
   "maxAcceptancePlanRepairs": 4,
+  "maxAcceptancePlanRetries": 2,
   "maxTaskInfrastructureRetries": 1,
   "taskVerificationTimeoutMs": 1800000,
   "checks": {

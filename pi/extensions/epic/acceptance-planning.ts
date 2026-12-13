@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentRunResult } from './agents.ts'
-import type { AcceptancePlanInvocation } from './acceptance-plan-session.ts'
+import type {
+  AcceptancePlanInvocation,
+  AcceptancePlanOutcome,
+} from './acceptance-plan-session.ts'
 import type { EpicClock, EpicDomainState } from './types.ts'
 import type {
   TaskVerificationRecord,
@@ -37,6 +40,7 @@ export class AcceptancePlanningError extends Error {
 
 export interface AcceptancePlanningDependencies {
   clock: EpicClock
+  retryLimit: number
   repairLimit: number
   initialize(): Promise<TaskVerificationRecord>
   write(record: TaskVerificationRecord): Promise<void>
@@ -53,12 +57,39 @@ export interface AcceptancePlanningDependencies {
   ): Promise<void>
 }
 
+async function retryMissingSubmission(
+  retryLimit: number,
+  runSession: (retry: number) => Promise<AcceptancePlanOutcome>
+): Promise<AcceptancePlanOutcome> {
+  for (let retry = 0; ; retry++) {
+    const outcome = await runSession(retry)
+    if (
+      outcome.plan ||
+      outcome.protocolError ||
+      outcome.exhausted ||
+      outcome.submissions.length > 0
+    )
+      return outcome
+    if (retry === retryLimit)
+      throw new AcceptancePlanningError(
+        'invalid_output',
+        0,
+        `No successful submit_acceptance_plan submission was received. Used ${retry} of ${retryLimit} automatic retries.`,
+        []
+      )
+  }
+}
+
 /** Plan corrections have their own bounded batch, independent of verification allowances. */
 export async function prepareAcceptancePlan(
   state: EpicDomainState,
   dependencies: AcceptancePlanningDependencies
 ): Promise<EpicDomainState> {
-  const { clock, repairLimit } = dependencies
+  const { clock, repairLimit, retryLimit } = dependencies
+  if (!Number.isSafeInteger(retryLimit) || retryLimit < 0)
+    throw new Error(
+      'Acceptance planning retry limit must be a non-negative safe integer.'
+    )
   if (
     !Number.isSafeInteger(repairLimit) ||
     repairLimit < 0 ||
@@ -113,29 +144,38 @@ export async function prepareAcceptancePlan(
           'Persisted acceptance plan does not match its version history.'
         )
     } else {
-      const invocationId = randomUUID()
-      reference = { invocationId }
-      category = 'storage'
-      await emit('acceptance_plan_batch_started', { repairLimit })
-      category = 'invocation'
       const context = {
         criteria: record.criteria,
         criterionVersion: record.criterionVersion,
         scenarioVersion: record.plans.length + 1,
         maxSubmissions: repairLimit + 1,
       }
-      const run = await dependencies.run(
-        scenarioPlanningPrompt(
-          record.criteria,
-          record.criterionVersion,
-          context.scenarioVersion
-        ),
-        invocationId,
-        {
+      const initialPrompt = scenarioPlanningPrompt(
+        record.criteria,
+        record.criterionVersion,
+        context.scenarioVersion
+      )
+      const runSession = async (retry: number) => {
+        const invocationId = randomUUID()
+        reference = { retry, invocationId }
+        category = 'storage'
+        await emit(
+          retry === 0
+            ? 'acceptance_plan_batch_started'
+            : 'acceptance_plan_retry_started',
+          { repairLimit, retryLimit }
+        )
+        category = 'invocation'
+        const prompt =
+          retry === 0
+            ? initialPrompt
+            : initialPrompt +
+              '\nYour previous session ended without calling submit_acceptance_plan. Call submit_acceptance_plan with the complete plan. JSON in a final response does not submit a plan.'
+        const run = await dependencies.run(prompt, invocationId, {
           context,
           onSubmission: async (submission, attempt, stdoutLogPath) => {
             attempts = attempt
-            reference = { invocationId, stdoutLogPath }
+            reference = { retry, invocationId, stdoutLogPath }
             try {
               await emit('acceptance_plan_attempt_started', {
                 repairLimit,
@@ -152,21 +192,25 @@ export async function prepareAcceptancePlan(
               throw error
             }
           },
-        }
-      )
-      reference = { invocationId, stdoutLogPath: run.stdoutLogPath }
-      if (run.exitCode !== 0)
-        throw new Error(
-          `Verifier invocation failed: ${run.failureReason ?? (run.stderr || `exit code ${run.exitCode}`)}`
-        )
-      const outcome = run.acceptancePlan
-      attempts = outcome?.submissions.length ?? 0
-      const issues = outcome?.submissions.at(-1)?.issues ?? []
-      if (!outcome?.plan || outcome.protocolError || outcome.exhausted)
+        })
+        reference = { retry, invocationId, stdoutLogPath: run.stdoutLogPath }
+        if (run.exitCode !== 0)
+          throw new Error(
+            `Verifier invocation failed: ${run.failureReason ?? (run.stderr || `exit code ${run.exitCode}`)}`
+          )
+        const outcome = run.acceptancePlan
+        if (!outcome)
+          throw new Error('Planner did not return submission accounting.')
+        attempts = outcome.submissions.length
+        return outcome
+      }
+      const outcome = await retryMissingSubmission(retryLimit, runSession)
+      const issues = outcome.submissions.at(-1)?.issues ?? []
+      if (!outcome.plan || outcome.protocolError || outcome.exhausted)
         throw new AcceptancePlanningError(
           'invalid_output',
           attempts,
-          outcome?.protocolError ??
+          outcome.protocolError ??
             (issues.length
               ? issues
                   .map((issue) => `${issue.path}: ${issue.message}`)

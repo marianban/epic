@@ -212,7 +212,7 @@ async function fixture(
           role: 'verification-planner',
           exitCode: 0,
           output: '',
-          ...(acceptancePlan ? { acceptancePlan } : {}),
+          acceptancePlan: acceptancePlan ?? session.finish(),
           stderr: '',
           stdoutLogPath: path.join(
             root,
@@ -469,8 +469,90 @@ test('zero planning repairs allows exactly one call independently of infrastruct
   assert.deepEqual((await f.store.read()).invocations, [])
 })
 
-test('prose-only JSON cannot submit a plan or consume submission repairs', async (t) => {
-  const f = await fixture(t, [{ output: JSON.stringify(validPlan()) }])
+const proseOnly = { output: JSON.stringify(validPlan()) }
+
+test('missing submission retries with feedback and preserves the full repair allowance', async (t) => {
+  const f = await fixture(t, [
+    proseOnly,
+    ...Array<string>(4).fill(malformedPlan()),
+    JSON.stringify(validPlan()),
+  ])
+  await f.services.prepareVerification(f.state)
+  assert.equal(f.prompts.length, 2)
+  assert.match(
+    f.prompts[1],
+    /previous session ended without calling submit_acceptance_plan/
+  )
+  assert.deepEqual((await f.store.read()).plan, validPlan())
+  const events = await loadEpicEvents(f.state)
+  const sessions = events.filter((e) =>
+    ['acceptance_plan_batch_started', 'acceptance_plan_retry_started'].includes(
+      e.type
+    )
+  )
+  assert.deepEqual(
+    sessions.map((e) => e.payload.retry),
+    [0, 1]
+  )
+  assert.equal(sessions[0].payload.batchId, sessions[1].payload.batchId)
+  assert.notEqual(
+    sessions[0].payload.invocationId,
+    sessions[1].payload.invocationId
+  )
+  assert.equal(
+    events.some((e) => e.type === 'acceptance_plan_failed'),
+    false
+  )
+})
+
+test('three empty sessions pause planning and resume resets the retry allowance', async (t) => {
+  const f = await fixture(t, [
+    proseOnly,
+    proseOnly,
+    proseOnly,
+    proseOnly,
+    proseOnly,
+    JSON.stringify(validPlan()),
+  ])
+  f.actor.send({ type: 'TASK.APPROVE' })
+  await waitFor(f.actor, (s) => s.matches('acceptancePlanningFailed'), {
+    timeout: 2000,
+  })
+  assert.equal(f.prompts.length, 3)
+  assert.match(
+    f.actor.getSnapshot().context.failureReason ?? '',
+    /Used 2 of 2 automatic retries/
+  )
+  assert.deepEqual(f.work, { implement: 0, verify: 0, finalize: 0 })
+  const approvedAt = f.actor.getSnapshot().context.domain.taskApprovedAt
+  f.actor.send({ type: 'EPIC.RESUME' })
+  await waitFor(f.actor, (s) => s.matches('awaitingReview'), { timeout: 2000 })
+  assert.equal(f.prompts.length, 6)
+  assert.equal(f.prompts[3], f.prompts[0])
+  assert.equal(f.actor.getSnapshot().context.domain.taskApprovedAt, approvedAt)
+  assert.deepEqual(f.work, { implement: 1, verify: 1, finalize: 0 })
+})
+
+test('protocol errors with zero submissions pause immediately', async (t) => {
+  const f = await fixture(t, [
+    {
+      acceptancePlan: {
+        submissions: [],
+        exhausted: false,
+        protocolError: 'Incomplete call',
+      },
+    },
+  ])
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    /Incomplete call/
+  )
+  assert.equal(f.prompts.length, 1)
+})
+
+test('zero retries pauses on prose-only JSON without consuming submission repairs', async (t) => {
+  const f = await fixture(t, [proseOnly])
+  f.configuration.maxAcceptancePlanRetries = 0
   await assert.rejects(f.services.prepareVerification(f.state), (error) => {
     assert.ok(error instanceof AcceptancePlanningError)
     assert.equal(error.category, 'invalid_output')
@@ -515,6 +597,7 @@ test('storage and persisted-criteria errors are not retried', async (t) => {
   const deps: AcceptancePlanningDependencies = {
     clock,
     repairLimit: 2,
+    retryLimit: 2,
     initialize: () => f.store.read(),
     write: (record) => f.store.write(record),
     run: async () => {
@@ -848,6 +931,27 @@ test('old 7/12 runs fail with an incompatibility diagnosis and no migration', as
       }),
     /found schema\/machine version 7\/12.*Required schema\/machine version 14\/15; no compatibility migration was applied/
   )
+})
+
+test('planning retry configuration accepts zero and rejects invalid limits', async (t) => {
+  const f = await fixture(t, [])
+  const file = path.join(f.root, '.pi', 'epic.config.json')
+  await fs.mkdir(path.dirname(file), { recursive: true })
+  await fs.writeFile(file, JSON.stringify({ maxAcceptancePlanRetries: 0 }))
+  assert.equal(
+    (await resolveEpicConfiguration(f.root)).maxAcceptancePlanRetries,
+    0
+  )
+  for (const value of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '2', null]) {
+    await fs.writeFile(
+      file,
+      JSON.stringify({ maxAcceptancePlanRetries: value })
+    )
+    await assert.rejects(
+      resolveEpicConfiguration(f.root),
+      /maxAcceptancePlanRetries/
+    )
+  }
 })
 
 test('planning repair configuration defaults to four and accepts zero, rejecting invalid limits', async (t) => {
