@@ -119,7 +119,7 @@ An independent Verification Planner submits a complete set of scenarios through 
 - If the planner finishes successfully without calling `submit_acceptance_plan`, the extension starts a fresh session with the same frozen criteria and a reminder to use the tool. A plan written in chat alone counts as no submission. By default, `maxAcceptancePlanRetries` allows **2 retries** (**3 sessions** total). Set it to `0` to pause immediately. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
 
-The extension saves the validated plan before the sandboxed Implementer makes changes.
+The extension saves the validated plan before the sandboxed Implementer makes changes. For both initial work and repairs, the Implementer finishes by calling `submit_implementation` with a summary and the checks run. Browser-smoke tasks also require a development server launch specification. The tool reports validation errors in the same session. Only a successful, locally validated submission completes this step.
 
 ## 3. Verify and repair
 

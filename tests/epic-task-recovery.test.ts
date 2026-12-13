@@ -171,10 +171,10 @@ function dependencies(calls: string[]): EpicServiceDependencies {
               reconciliation: [],
               findings: [],
             })
-          : JSON.stringify({
-              summary: 'Implemented the task.',
-              checks: [],
-            }),
+          : '',
+      implementation: input.role === 'implementer'
+        ? { summary: 'Implemented the task.', checks: [] }
+        : undefined,
       stderr: '',
       stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
     }

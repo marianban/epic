@@ -24,6 +24,12 @@ test('every agent role uses the sandbox and propagates sandbox failures', async 
     quoteProcessInvocation(process.execPath, [
       '-e',
       `
+      if (process.env.PI_EPIC_ROLE === 'implementer') {
+        if (process.env.PI_EPIC_BROWSER_SMOKE !== 'false') process.exit(1);
+        const call = {toolName:'submit_implementation',toolCallId:'call'};
+        console.log(JSON.stringify({...call,type:'tool_execution_start',args:{summary:'Done',checks:[]}}));
+        console.log(JSON.stringify({...call,type:'tool_execution_end',isError:false,result:{details:{kind:'implementation_submission'}}}));
+      }
       if (process.env.PI_EPIC_SANDBOX !== '1') process.exit(1);
       console.log(JSON.stringify({type:'message_end',message:{role:'assistant',content:[{type:'text',text:process.env.PI_EPIC_ROLE}]}}));
     `,
@@ -39,6 +45,7 @@ test('every agent role uses the sandbox and propagates sandbox failures', async 
     const options = {
       agentRunDirectory: root,
       timeoutMs: 5000,
+      browserSmoke: role === 'implementer' ? false : undefined,
       ...(role === 'verification-planner'
         ? {
             acceptancePlan: {
@@ -67,6 +74,7 @@ test('every agent role uses the sandbox and propagates sandbox failures', async 
         {
           agentRunDirectory: root,
           timeoutMs: 5000,
+          browserSmoke: role === 'implementer' ? false : undefined,
           ...(role === 'verification-planner'
             ? {
                 acceptancePlan: {

@@ -59,7 +59,6 @@ import {
 } from './artifact-paths.ts'
 import { runBrowserSmoke } from './browser-smoke.ts'
 import { startDevServer } from './dev-server.ts'
-import { validateImplementerResult } from './implementer-result.ts'
 import {
   implementerTask,
   plannerEpicPrompt,
@@ -414,6 +413,9 @@ export function createEpicServices(
             : (profile.timeoutMs ?? configuration.agentTimeoutMs),
           signal: operation?.signal ?? ctx.signal,
           bridge: operation?.bridge,
+          browserSmoke: role === 'implementer'
+            ? state.tasks?.[state.currentTaskIndex]?.requiredChecks.includes('browser-smoke')
+            : undefined,
           acceptancePlan: planning?.context,
           onPlanSubmission: planning?.onSubmission,
           onProgress: (message) =>
@@ -896,10 +898,8 @@ export function createEpicServices(
         )
         if (run.exitCode !== 0)
           throw new Error(`Implementer failed: ${agentFailure(run)}`)
-        const result = validateImplementerResult(
-          parseJsonResponse<unknown>(run.output, 'implementer'),
-          task.requiredChecks.includes('browser-smoke')
-        )
+        const result = run.implementation
+        if (!result) throw new Error('Missing validated submit_implementation result.')
         const note = implementationNote(result)
         if (operation?.repair) {
           const invocation = verificationRecord.invocations.find(i => i.id === operation.repair?.invocationId)

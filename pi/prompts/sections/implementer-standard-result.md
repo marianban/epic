@@ -1,1 +1,1 @@
-Run only safe, relevant local checks if useful. Return the required JSON contract without devServer; the epic engine owns all stage transitions.
+Run only safe, relevant local checks if useful. Call submit_implementation with summary and checks without devServer; the epic engine owns all stage transitions.

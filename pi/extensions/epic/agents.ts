@@ -1,3 +1,4 @@
+import { ImplementerSubmission, implementerToolName } from './implementer-submission.ts'
 import { packageSkillPrompt, type AgentSkills } from './package-skills.ts'
 import { AgentUsageCollector } from './agent-usage.ts'
 import { AgentRunFailure } from './agent-run-failure.ts'
@@ -10,6 +11,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
 import type {
   AgentProfile,
+  ImplementerResult,
   AgentRole,
   PlannerContextRequest,
   EpicTask,
@@ -21,6 +23,7 @@ import { stripProtocolImageData } from './agent-image-log.ts'
 import { AcceptancePlanSession, validateAcceptancePlanContext, type AcceptancePlanContext, type AcceptancePlanOutcome, type OnPlanSubmission, type PlanSubmission } from './acceptance-plan-session.ts'
 
 export interface AgentRunResult {
+  implementation?: ImplementerResult
   acceptancePlan?: AcceptancePlanOutcome
   role: AgentRole
   exitCode: number
@@ -34,6 +37,7 @@ export interface AgentRunResult {
 }
 export interface AgentRunOptions {
   packageSkills?: AgentSkills
+  browserSmoke?: boolean
   acceptancePlan?: AcceptancePlanContext
   onPlanSubmission?: OnPlanSubmission
   agentRunDirectory: string
@@ -112,6 +116,7 @@ function assistantMessages(event: Record<string, unknown>): Record<string, unkno
 }
 
 export interface AgentOutputSummary {
+  implementation?: ImplementerResult
   acceptancePlan?: AcceptancePlanOutcome
   output: string
   diagnosticTail: string
@@ -142,10 +147,17 @@ function protocolFailureReason(
  * A filtered diagnostic stream is persisted by createAgentRunStdoutLog.
  */
 export class AgentOutputCollector {
+  private readonly implementation?: ImplementerSubmission
   private readonly planning: AcceptancePlanSession | undefined
   private readonly onSubmission: ((submission: PlanSubmission, attempt: number) => void) | undefined
-  constructor(acceptancePlan?: AcceptancePlanContext, onSubmission?: (submission: PlanSubmission, attempt: number) => void) {
-    this.planning = acceptancePlan ? new AcceptancePlanSession(acceptancePlan) : undefined
+  constructor(
+    options?: Pick<AgentRunOptions, 'acceptancePlan' | 'browserSmoke'>,
+    onSubmission?: (submission: PlanSubmission, attempt: number) => void
+  ) {
+    if (options?.browserSmoke !== undefined)
+      this.implementation = new ImplementerSubmission(options.browserSmoke)
+    if (options?.acceptancePlan)
+      this.planning = new AcceptancePlanSession(options.acceptancePlan)
     this.onSubmission = onSubmission
   }
   private readonly decoder = new StringDecoder('utf8')
@@ -168,11 +180,14 @@ export class AgentOutputCollector {
       this.pendingLine = ''
     }
     this.planning?.finish()
+    if (this.implementation && !this.implementation.result)
+      this.failureReason ??= 'Implementer finished without a successful submit_implementation call.'
     return this.snapshot()
   }
 
   snapshot(): AgentOutputSummary {
     return {
+      ...(this.implementation?.result ? { implementation: this.implementation.result } : {}),
       ...(this.planning ? { acceptancePlan: this.planning.snapshot() } : {}),
       output: this.latestAssistantText,
       diagnosticTail: this.diagnosticTail,
@@ -215,6 +230,7 @@ export class AgentOutputCollector {
     // produces only tool calls and has no assistant text to clear it below.
     if (event.type === 'auto_retry_end' && event.success === true)
       this.failureReason = undefined
+    this.implementation?.observe(event)
     if (this.planning) {
       const before = this.planning.snapshot().submissions.length
       this.planning.observe(event)
@@ -224,9 +240,9 @@ export class AgentOutputCollector {
 
     // The local submission tool aborts after acceptance or exhaustion to stop
     // the rest of a batch. Its final aborted response is not a provider failure.
-    const intentionalPlanningAbort = this.planning?.terminal &&
+    const intentionalSubmissionAbort = (this.planning?.terminal || this.implementation?.result) &&
       isRecord(event.message) && event.message.stopReason === 'aborted'
-    const failureReason = intentionalPlanningAbort ? undefined : protocolFailureReason(event)
+    const failureReason = intentionalSubmissionAbort ? undefined : protocolFailureReason(event)
     if (failureReason) this.failureReason = failureReason
 
     const output = assistantText(event)
@@ -324,6 +340,8 @@ export async function runAgent(
       `Agent profile role ${profile.role} does not match invocation role ${role}.`
     )
   }
+  if ((role === 'implementer') !== (options.browserSmoke !== undefined))
+    throw new Error('Only the implementer requires an explicit browser-smoke setting.')
   if ((role === 'verification-planner') !== !!options.acceptancePlan)
     throw new Error('Acceptance planning requires an explicit context exclusively for the verification-planner role.')
   if (options.acceptancePlan) validateAcceptancePlanContext(options.acceptancePlan)
@@ -353,8 +371,9 @@ export async function runAgent(
     '-e',
     guard,
     '--tools',
-    [...profile.tools, ...(options.bridge ? ['browser_verify', 'browser_video_frames', 'browser_conclude'] : []), ...(options.acceptancePlan ? ['submit_acceptance_plan'] : [])].join(','),
+    [...profile.tools, ...(role === 'implementer' ? [implementerToolName] : []), ...(options.bridge ? ['browser_verify', 'browser_video_frames', 'browser_conclude'] : []), ...(options.acceptancePlan ? ['submit_acceptance_plan'] : [])].join(','),
   ]
+  if (role === 'implementer') args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'implementer-tools.ts'))
   if (options.bridge) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'verifier-tools.ts'))
   if (options.acceptancePlan) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'acceptance-planner-tools.ts'))
   for (const skill of options.packageSkills ?? []) args.push('--skill', skill.directory)
@@ -363,6 +382,8 @@ export async function runAgent(
   if (profile.thinking) args.push('--thinking', profile.thinking)
   const promptDir = await fs.mkdtemp(path.join(tmpdir(), 'pi-epic-'))
   const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_EPIC_ROLE: role }
+  delete childEnv.PI_EPIC_BROWSER_SMOKE
+  if (options.browserSmoke !== undefined) childEnv.PI_EPIC_BROWSER_SMOKE = String(options.browserSmoke)
   delete childEnv.PI_EPIC_ACCEPTANCE_CONTEXT
   let sandboxedInvocation: string
   let stdoutLog: AgentRunStdoutLog
@@ -402,7 +423,7 @@ export async function runAgent(
       signal: options.signal,
     })
     let submissionEvents = Promise.resolve()
-    const outputCollector = new AgentOutputCollector(options.acceptancePlan, (submission, attempt) => {
+    const outputCollector = new AgentOutputCollector(options, (submission, attempt) => {
       if (options.onPlanSubmission) {
         const onSubmission = options.onPlanSubmission
         submissionEvents = submissionEvents.then(() => onSubmission(submission, attempt, stdoutLog.filePath))
@@ -491,6 +512,7 @@ export async function runAgent(
       cleanup()
       const failureReason = output.failureReason
       resolve({
+        ...(output.implementation ? { implementation: output.implementation } : {}),
         ...(output.acceptancePlan ? { acceptancePlan: output.acceptancePlan } : {}),
         role,
         exitCode: failureReason ? 1 : (exitCode ?? 1),

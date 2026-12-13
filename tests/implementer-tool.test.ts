@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
+import { registerImplementerTools } from '../pi/extensions/epic/implementer-tools.ts'
+import { implementerToolName } from '../pi/extensions/epic/implementer-submission.ts'
+import { runSubmissionTool } from './submission-tool-fixture.ts'
+
+const result = {
+  summary: 'Removed duplicate input handling.',
+  checks: ['npm run build'],
+}
+const devServer = {
+  command: 'npm',
+  args: ['run', 'dev'],
+  url: 'http://localhost:5173/',
+  readySelector: 'canvas',
+}
+
+for (const browser of [false, true]) {
+  test(`Pi accepts only a validated implementation (browser-smoke ${browser})`, async (t) => {
+    const valid = browser ? { ...result, devServer } : result
+    const invalid = browser
+      ? [
+          result,
+          {
+            ...result,
+            devServer: { ...devServer, url: 'https://example.com' },
+          },
+        ]
+      : [
+          { ...result, checks: [123] },
+          { ...result, devServer },
+        ]
+    const run = await runSubmissionTool(
+      t,
+      [...invalid, valid].map((args) => [args]),
+      implementerToolName,
+      (pi) => registerImplementerTools(pi, browser),
+      new AgentOutputCollector({ browserSmoke: browser })
+    )
+    assert.equal(run.requests, 3)
+    assert.equal(run.errors.length, 2)
+    assert.equal(run.output.failureReason, undefined)
+    assert.deepEqual(run.output.implementation, valid)
+  })
+}
+
+test('even valid assistant JSON cannot submit an implementation', () => {
+  const collector = new AgentOutputCollector({ browserSmoke: false })
+  collector.append(
+    Buffer.from(
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+        },
+      })
+    )
+  )
+  const output = collector.finish()
+  assert.equal(output.implementation, undefined)
+  assert.match(output.failureReason ?? '', /submit_implementation/)
+})
+
+test('parent rejects unmatched, invalid and duplicate implementation submissions', () => {
+  const call = { toolName: implementerToolName, toolCallId: '1' }
+  const start = { ...call, type: 'tool_execution_start', args: result }
+  const end = {
+    ...call,
+    type: 'tool_execution_end',
+    isError: false,
+    result: { details: { kind: 'implementation_submission' } },
+  }
+  function collect(...events: unknown[]) {
+    const collector = new AgentOutputCollector({ browserSmoke: false })
+    collector.append(
+      Buffer.from(events.map((e) => JSON.stringify(e)).join('\n'))
+    )
+    return collector.finish()
+  }
+  assert.throws(() => collect(end), /matching call/)
+  assert.throws(
+    () => collect({ ...start, args: {} }, end),
+    /Invalid implementation/
+  )
+  assert.throws(() => collect(start, end, start), /post-terminal/)
+  assert.equal(
+    collect(start, { ...end, isError: true }).implementation,
+    undefined
+  )
+})

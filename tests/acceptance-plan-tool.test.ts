@@ -1,23 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
-import * as fs from 'node:fs/promises'
-import * as path from 'node:path'
-import * as os from 'node:os'
 import { compile } from '@earendil-works/pi-schema'
-import {
-  createAssistantMessageEventStream,
-  type AssistantMessage,
-  type Context,
-  type Model,
-  type Api,
-} from '@earendil-works/pi-ai'
-import {
-  createAgentSession,
-  DefaultResourceLoader,
-  ModelRuntime,
-  SessionManager,
-  SettingsManager,
-} from '@earendil-works/pi-coding-agent'
+import { runSubmissionTool } from './submission-tool-fixture.ts'
 import { registerAcceptancePlannerTools } from '../pi/extensions/epic/acceptance-planner-tools.ts'
 import {
   AcceptancePlanSession,
@@ -71,123 +55,10 @@ function malformed(): Record<string, unknown> {
   }
 }
 
-/** Real Pi lifecycle, deterministic model responses, no provider/network/schema enforcement. */
-async function runPi(
-  t: TestContext,
-  script: Record<string, unknown>[][],
-  maxSubmissions: number
-) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'acceptance-tool-sdk-'))
-  t.after(() => fs.rm(root, { recursive: true, force: true }))
-  const settingsManager = SettingsManager.inMemory({
-    compaction: { enabled: false },
-    retry: { enabled: false },
-  })
-  const runtime = await ModelRuntime.create({
-    authPath: path.join(root, 'auth.json'),
-    modelsPath: null,
-    modelsStorePath: path.join(root, 'models'),
-    allowModelNetwork: false,
-    refreshOnCreate: false,
-  })
-  t.mock.method(runtime, 'hasConfiguredAuth', () => true)
-  const model = runtime.getModel('openai-codex', 'gpt-5.6-luna')
-  assert.ok(model)
-  const inputs: Context[] = []
-  t.mock.method(
-    runtime,
-    'streamSimple',
-    (
-      _model: Model<Api>,
-      input: Context,
-      options: Parameters<ModelRuntime['streamSimple']>[2]
-    ) => {
-      const message: AssistantMessage = {
-        role: 'assistant',
-        api: model.api,
-        provider: model.provider,
-        model: model.id,
-        content: [],
-        stopReason: 'toolUse',
-        timestamp: Date.now(),
-        usage: {
-          input: 1,
-          output: 1,
-          cacheRead: 0,
-          cacheWrite: 0,
-          reasoning: 0,
-          totalTokens: 2,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        },
-      }
-      const result = createAssistantMessageEventStream()
-      if (options?.signal?.aborted) {
-        message.stopReason = 'aborted'
-        message.errorMessage = 'Request aborted by the local submission tool.'
-        result.push({ type: 'error', reason: 'aborted', error: message })
-        result.end(message)
-        return result
-      }
-      inputs.push(structuredClone(input))
-      const args = script[inputs.length - 1]
-      assert.ok(args, 'Unexpected additional model request')
-      message.content = args.map((arguments_, index) => ({
-        type: 'toolCall',
-        id: `call-${inputs.length}-${index}`,
-        name: 'submit_acceptance_plan',
-        arguments: JSON.parse(JSON.stringify(arguments_)),
-      }))
-      result.push({ type: 'done', reason: 'toolUse', message })
-      result.end(message)
-      return result
-    }
-  )
-  const resourceLoader = new DefaultResourceLoader({
-    cwd: root,
-    agentDir: root,
-    settingsManager,
-    noExtensions: true,
-    noSkills: true,
-    noPromptTemplates: true,
-    noThemes: true,
-    noContextFiles: true,
-    extensionFactories: [
-      (pi) =>
-        registerAcceptancePlannerTools(pi, { ...context, maxSubmissions }),
-    ],
-  })
-  await resourceLoader.reload()
-  const { session } = await createAgentSession({
-    cwd: root,
-    agentDir: root,
-    model,
-    modelRuntime: runtime,
-    thinkingLevel: 'off',
-    resourceLoader,
-    settingsManager,
-    sessionManager: SessionManager.inMemory(root),
-    tools: ['submit_acceptance_plan'],
-  })
-  t.after(() => session.dispose())
-  const hookErrors: string[] = []
-  await session.bindExtensions({
-    abortHandler: () => {
-      void session.abort()
-    },
-    onError: (error) => {
-      hookErrors.push(error.error)
-    },
-  })
-  const collector = new AgentOutputCollector({ ...context, maxSubmissions })
-  const errors: string[] = []
-  session.subscribe((event) => {
-    collector.append(Buffer.from(JSON.stringify(event) + '\n'))
-    if (event.type === 'tool_execution_end' && event.isError)
-      errors.push(JSON.stringify(event.result.content))
-  })
-  await session.prompt('Submit an acceptance plan.')
-  assert.deepEqual(hookErrors, [])
-  return { output: collector.finish(), requests: inputs.length, errors, inputs }
+function runPi(t: TestContext, script: Record<string, unknown>[][], maxSubmissions: number) {
+  const planning = { ...context, maxSubmissions }
+  return runSubmissionTool(t, script, 'submit_acceptance_plan',
+    pi => registerAcceptancePlannerTools(pi, planning), new AgentOutputCollector({ acceptancePlan: planning }))
 }
 
 test('Pi schema rejections are corrected in the same session without constrained sampling', async (t) => {
@@ -403,7 +274,7 @@ test('submission collector requires correlated successful tool results and rejec
   const incomplete = new AcceptancePlanSession(context)
   incomplete.observe(start)
   assert.match(incomplete.finish().protocolError ?? '', /ended before/)
-  const prose = new AgentOutputCollector(context)
+  const prose = new AgentOutputCollector({ acceptancePlan: context })
   prose.append(
     Buffer.from(
       JSON.stringify({

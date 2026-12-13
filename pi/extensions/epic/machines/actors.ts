@@ -6,6 +6,7 @@ import type { AcceptancePlanContext, OnPlanSubmission } from '../acceptance-plan
 
 interface AgentActorInput {
   packageSkills?: AgentSkills
+  browserSmoke?: boolean
   acceptancePlan?: AcceptancePlanContext
   onPlanSubmission?: OnPlanSubmission
   repositoryRoot: string
@@ -23,6 +24,7 @@ const agentActor = fromPromise<AgentRunResult, AgentActorInput>(({ input }) =>
   runAgent(input.repositoryRoot, input.role, input.prompt, {
     packageSkills: input.packageSkills,
     agentRunDirectory: input.agentRunDirectory,
+    browserSmoke: input.browserSmoke,
     acceptancePlan: input.acceptancePlan,
     onPlanSubmission: input.onPlanSubmission,
     bridge: input.bridge,
