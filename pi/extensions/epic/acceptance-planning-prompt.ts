@@ -1,3 +1,4 @@
+import { commandInstructions } from './verification-command-verdict.ts'
 import { renderPrompt } from './prompt-template.ts'
 import type {
   ApprovedCriterion,
@@ -33,9 +34,10 @@ export function scenarioPlanningPrompt(
     {
       id: 'example:AC1:O1',
       criterionId: 'example:AC1',
-      expected: 'Build succeeds.',
+      expected: 'The counter starts at zero.',
       method: 'automated',
-      command: 'npm run build',
+      commandProtocol: 'verdict-v1',
+      command: `node -e 'const n=require("./counter.cjs").initialCount; const ok=n===0; console.log(JSON.stringify({outcome:ok?"pass":"fail",observation:"Initial count "+n})); process.exitCode=ok?0:10'`,
     },
     {
       id: 'example:AC1:O2',
@@ -48,7 +50,8 @@ export function scenarioPlanningPrompt(
       criterionId: 'example:AC1',
       expected: 'Package declares a build script.',
       method: 'static',
-      command: `node -e "if(!require('./package.json').scripts.build)process.exit(1)"`,
+      commandProtocol: 'verdict-v1',
+      command: `node -e 'const s=require("./package.json").scripts?.build; console.log(JSON.stringify({outcome:s?"pass":"fail",observation:"Build script "+s})); process.exitCode=s?0:10'`,
     },
     {
       id: 'example:AC1:O4',
@@ -63,6 +66,7 @@ export function scenarioPlanningPrompt(
     { action: 'capture', selector: 'canvas', count: 3, intervalMs: 200 },
   ]
   return renderPrompt('verification-planner', {
+    commandInstructions,
     scenarioVersion: String(scenarioVersion),
     criterionVersion: String(criterionVersion),
     criteria: JSON.stringify(criteria),

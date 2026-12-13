@@ -9,7 +9,6 @@ import {
   startEpic,
   epicStatus,
   continueTaskReview,
-  submitTaskDecision,
 } from './epic.ts'
 import {
   EPIC_STATUS_REFRESH_INTERVAL_MS,
@@ -18,7 +17,6 @@ import {
 } from './dashboard/widget-lifecycle.ts'
 import { EPIC_COMMANDS } from './commands.ts'
 import {
-  APPROVE_TASK_RESULTS_ACTION,
   CONTINUE_PLAN_ACTION,
   CONTINUE_TASK_REVIEW_ACTION,
 } from './dashboard/projection.ts'
@@ -40,9 +38,6 @@ export async function executeEpicDashboardAction(
       return
     case CONTINUE_TASK_REVIEW_ACTION.id:
       await continueTaskReview(ctx)
-      return
-    case APPROVE_TASK_RESULTS_ACTION.id:
-      await submitTaskDecision(ctx, { kind: 'approve' })
       return
     case EPIC_COMMANDS.resume:
       await resumeEpic(ctx)

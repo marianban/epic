@@ -103,7 +103,8 @@ export class ActionRequired implements Component {
     if (this.focusedActionId === undefined || !ids.has(this.focusedActionId)) {
       this.focusedActionId = state?.actions[0]?.id
     }
-    if (this.state?.manualReview?.reportId !== state?.manualReview?.reportId) {
+    if (this.state?.manualReview?.reportId !== state?.manualReview?.reportId ||
+        Boolean(this.state?.failureReviewItems?.length) !== Boolean(state?.failureReviewItems?.length)) {
       this.selectedItem = 0
       this.checklistFocused = true
     }

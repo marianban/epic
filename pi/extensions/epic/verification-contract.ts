@@ -136,6 +136,7 @@ export const verificationObligationSchema = obj(
     expected: text,
     method: verificationMethodSchema,
     command: opt(text),
+    commandProtocol: opt(lit('verdict-v1')),
     steps: opt(arr(browserStepSchema, { minItems: 1 })),
     reason: opt(str()),
   },

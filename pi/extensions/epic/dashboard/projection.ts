@@ -1,8 +1,8 @@
 import { normalizeTokenUsage, aggregateTokenUsage } from './token-usage.ts'
-import { canRepairReviewedTask, reviewFailures } from '../failure-review.ts'
+import { canRepairReviewedTask } from '../failure-review.ts'
 import { failureReviewItems } from './failure-review-items.ts'
 import { currentManualReview } from '../manual-review.ts'
-import { canApproveTask, canRepairTask } from '../task-review-policy.ts'
+import { canApproveTask, canRepairTask, reviewPhase } from '../task-review-policy.ts'
 import { manualReviewSubmission } from './manual-review-submission.ts'
 import { finalVerificationStatus } from '../final-verification-status.ts'
 import { acceptancePlanningFailureMessage } from '../acceptance-planning-recovery.ts'
@@ -145,12 +145,6 @@ export const CONTINUE_TASK_REVIEW_ACTION = {
   kind: 'primary',
 } as const satisfies DashboardAction
 
-export const APPROVE_TASK_RESULTS_ACTION = {
-  id: 'approve-task-results',
-  label: 'Continue',
-  kind: 'primary',
-} as const satisfies DashboardAction
-
 function linkedFile(filePath: string, label: string): string {
   return hyperlink(label, pathToFileURL(filePath).toString())
 }
@@ -254,27 +248,31 @@ function actionRequired(
         const manualFailures = manualReview?.items.some((item) => item.status === 'failed') ?? false
         const manualApprovalReady = verificationRecord?.report ? canApproveTask(verificationRecord) : false
         const repairAvailable = verificationRecord?.report ? canRepairReviewedTask(verificationRecord) || manualFailures : canRepairTask(readiness, manualFailures)
-        const reviewActions: DashboardAction[] | undefined = manualReview && verificationRecord?.report ? [
-          { id: 'manual-review-submit', label: manualReviewSubmission(verificationRecord).label, kind: 'primary', manualReview, disabled: manualReviewSubmission(verificationRecord).kind === 'incomplete' },
+        const showFailures = verificationRecord?.report && reviewPhase(verificationRecord) !== 'manual'
+        const submission = verificationRecord?.report && manualReviewSubmission(verificationRecord)
+        const reviewActions: DashboardAction[] | undefined = manualReview && submission ? [
+          { id: 'manual-review-submit', label: submission.label, submissionKind: submission.kind, kind: 'primary', manualReview, disabled: submission.kind === 'incomplete' },
           { id: 'manual-review-history', label: 'Review history', manualReview },
         ] : undefined
         return {
           id: 'task-action-required',
           severity: 'warning',
           title: 'Task awaits human review',
-          message: verificationRecord?.report && reviewFailures(verificationRecord).length
+          message: submission?.kind === 'manual'
+            ? 'All findings resolved. Continue to manual review before approving the task.'
+            : showFailures
             ? 'Review the flagged behavior. Pass: accept without a fix · Fail: request a fix · Unchecked: no decision; eligible for repair.'
             : manualApprovalReady
             ? 'All manual review steps passed. Continue to approve the task.'
             : taskReviewMessage(state, readiness, manualFailures, manualApprovalReady, repairAvailable),
           manualReview,
           verificationStatus: verificationRecord?.report ? finalVerificationStatus(verificationRecord) : undefined,
-          failureReviewItems: verificationRecord?.report ? failureReviewItems(verificationRecord) : undefined,
+          failureReviewItems: showFailures ? failureReviewItems(verificationRecord) : undefined,
           manualReviewSteps: task.manualReviewSteps,
           verificationReportLink: state.lastVerificationReportPath
             ? linkedFile(state.lastVerificationReportPath.replace(/\.json$/, '.md'), 'Verification report')
             : undefined,
-          actions: reviewActions ?? (readiness === 'verified' ? [APPROVE_TASK_RESULTS_ACTION] : []),
+          actions: reviewActions ?? [],
         }
       }
     case 'escalating': {

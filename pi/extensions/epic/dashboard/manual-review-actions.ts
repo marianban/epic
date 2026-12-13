@@ -74,6 +74,15 @@ async function execute(
   }
   if (action.id === 'manual-review-submit') {
     const submission = manualReviewSubmission(record)
+    if (submission.kind !== action.submissionKind)
+      throw new Error('The review action has changed. Refresh the dashboard.')
+    if (submission.kind === 'manual') {
+      await submitTaskDecision(ctx, {
+        kind: 'complete_failure_review', identity: review.identity, reportId: review.reportId,
+        reason: 'All findings reviewed. Continue to manual review.',
+      })
+      return
+    }
     if (submission.kind === 'verify') {
       await submitTaskDecision(ctx, {
         kind: 'verify', identity: review.identity, reportId: review.reportId,

@@ -66,6 +66,7 @@ export function validateManualReviews(record: TaskVerificationRecord): void {
       !review.reportId ||
       reports.has(review.reportId) ||
       !Number.isFinite(review.createdAt) ||
+      (review.failureReviewCompletedAt !== undefined && !Number.isFinite(review.failureReviewCompletedAt)) ||
       !Array.isArray(review.items)
     )
       throw new Error('Invalid persisted manual review.')

@@ -274,7 +274,8 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     '',
     '## Human decisions',
     '',
-    'Complete the checklist in the dashboard, then choose Continue. Failure Review Steps replace the manual checklist when findings are present: Space cycles Unchecked → Pass → Fail → Unchecked. Pass accepts the finding without a fix; Fail requests a fix. Unchecked records no decision and leaves the finding eligible for repair. Returning to Unchecked clears that finding’s decisions on the current report. Enter adds an optional observation. Approval requires every failure step to be Pass, or every manual step to pass when no failures are listed. Recorded failed manual steps still block approval. The report retains its original findings and evidence; decisions are recorded separately in the verification ledger and dashboard review history.',
+    'When Failure Review Steps appear, review them first. Space cycles Unchecked → Pass → Fail → Unchecked. Pass accepts the finding without a fix. Fail requests a fix. Unchecked clears the decision for that finding and leaves it eligible for repair. Enter edits an optional observation.',
+    'After all findings pass, choose Continue to manual review. With no findings, start directly with Manual Review Steps. Every task requires all manual steps to pass before you can choose Continue (approve task). The report retains the original findings and evidence. The verification ledger and dashboard review history record your decisions separately.',
     ...(hasLikelyFailure(report)
       ? ['Observed contradictions, including likely failures, require repair and block approval. Use the recorded evidence to diagnose and fix the behavior; uncertainty about the cause does not require human confirmation before repair.']
       : []),

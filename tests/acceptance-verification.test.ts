@@ -60,6 +60,10 @@ const realClock: EpicClock = {
   nowMs: () => Date.now(),
 }
 const timer = { setTimeout, clearTimeout }
+function assertionCommand(expression: string): string {
+  return `node -e "const ok=${expression}; console.log(JSON.stringify({outcome:ok?'pass':'fail',observation:ok?'Candidate is good':'Candidate defect'})); process.exitCode=ok?0:10"`
+}
+
 async function fixture(t: TestContext, repairs = 3, clock = realClock) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'acceptance-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -91,7 +95,7 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
         implementation: [],
         acceptanceCriteria: ['Candidate is good'],
         verification: [],
-        manualReviewSteps: [],
+        manualReviewSteps: ['Inspect the candidate'],
         risks: [],
         requiredChecks: [],
         deferredChecks: [],
@@ -111,7 +115,8 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
         criterionId: 'T1:AC1',
         expected: 'Candidate is good',
         method: 'automated',
-        command: `node -e "if(require('fs').readFileSync('candidate.txt','utf8') !== 'good') throw Error('Candidate defect')"`,
+        commandProtocol: 'verdict-v1',
+        command: assertionCommand(`require('fs').readFileSync('candidate.txt','utf8') === 'good'`),
       },
     ],
   }
@@ -164,6 +169,7 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
       await fs.writeFile(path.join(root, 'candidate.txt'), 'good')
       return current
     },
+    correctCommand: async () => { throw new Error('Unexpected correction') },
     explore: async () => {
       throw new Error('Unexpected exploration')
     },
@@ -210,6 +216,12 @@ test('successful acceptance remains report-bound across candidate changes', asyn
     assertAcceptedReport(state, realClock),
     /Checkpoint requires/
   )
+  const checklist = (await f.store.read()).manualReviews.at(-1)
+  assert.ok(checklist)
+  await decideTask(state, {
+    kind: 'update_manual_review', identity: checklist.identity, reportId: checklist.reportId,
+    itemId: checklist.items[0].id, status: 'passed', observation: '', reason: 'Inspected candidate.',
+  }, realClock)
   const accepted = await decideTask(state, { kind: 'approve' }, realClock)
   await assertAcceptedReport(accepted, realClock)
   await fs.writeFile(path.join(f.root, 'candidate.txt'), 'changed')
@@ -779,6 +791,12 @@ test('source and generated dependency changes preserve advisory verification res
   assert.equal(report?.history[0]?.invalidated, undefined)
   assert.equal(report?.cycle?.evidence[0]?.outcome, 'pass')
   assert.equal(report?.usage.repairs, 0)
+  const checklist = (await f.store.read()).manualReviews.at(-1)
+  assert.ok(checklist)
+  await decideTask(state, {
+    kind: 'update_manual_review', identity: checklist.identity, reportId: checklist.reportId,
+    itemId: checklist.items[0].id, status: 'passed', observation: '', reason: 'Inspected candidate.',
+  }, realClock)
   const accepted = await decideTask(state, { kind: 'approve' }, realClock)
   await assertAcceptedReport(accepted, realClock)
 })
@@ -2036,7 +2054,7 @@ test('dashboard continues after manual review without limitation dialogs', async
   assert.ok(!(await actions())?.some(a => a.command === '/task-repair'))
   assert.match(reviewReportMarkdown(automatedFailure.report, '/run/reviews/acceptance.md'), /Continue \(request fixes\)/)
   assert.equal(manualReviewSubmission(await f.store.read()).kind, 'grant')
-  await f.update(0, 'failed', 'Rendering is broken')
+  await assert.rejects(f.update(0, 'failed', 'Rendering is broken'), /Complete failure review/)
   assert.equal((await actions())?.[0]?.label, 'Continue (request fixes)')
   assert.equal(manualReviewSubmission(await f.store.read()).kind, 'grant')
 })
@@ -2063,8 +2081,7 @@ test('likely failures block approval and allow repair without human confirmation
   assert.ok(report.unresolved.length)
   assert.match(reviewReportMarkdown(report, '/run/reviews/acceptance.md'), /Confirmation check: Focus the canvas/)
   await f.store.write(record)
-  await f.update(0, 'passed')
-  await f.update(1, 'passed')
+  await assert.rejects(f.update(0, 'passed'), /Complete failure review/)
   assert.deepEqual(manualReviewSubmission(await f.store.read()), { kind: 'grant', label: 'Continue (request fixes)' })
   await assert.rejects(decideTask(f.state, { kind: 'approve' }, realClock), /likely failures/)
   await decideTask(f.state, {
@@ -2152,10 +2169,22 @@ for (const disposition of ['false_positive', 'accepted_noncritical'] as const) {
     await assert.rejects(decideTask(f.state, { ...request, reason: ' ' }, realClock), /explicit reason/)
     await assert.rejects(decideTask(f.state, { ...request, failureId: 'unknown' }, realClock), /current report/)
     await assert.rejects(decideTask(f.state, { ...request, reportId: 'stale' }, realClock), /current attempt/)
+    const proceed = { kind: 'complete_failure_review' as const, identity: request.identity,
+      reportId: request.reportId, reason: 'Start manual checks.' }
+    await assert.rejects(decideTask(f.state, proceed, realClock), /Resolve all findings/)
     await decideTask(f.state, request, realClock)
-    assert.deepEqual(manualReviewSubmission(await f.store.read()), {
-      kind: 'approve', label: 'Continue (approve task)',
+    const resolved = await f.store.read()
+    assert.deepEqual(manualReviewSubmission(resolved), {
+      kind: 'manual', label: 'Continue to manual review',
     })
+    assert.equal(failureReviewItems(resolved)[0].status, 'passed')
+    await assert.rejects(f.update(0, 'passed'), /Complete failure review/)
+    await assert.rejects(decideTask(f.state, { kind: 'approve' }, realClock), /Ordinary approval/)
+    await decideTask(f.state, proceed, realClock)
+    const manual = await new VerificationStore(f.store.file, realClock).read()
+    assert.equal(manualReviewSubmission(manual).kind, 'incomplete')
+    assert.deepEqual(manual.decisions, resolved.decisions)
+    await assert.rejects(decideTask(f.state, { kind: 'approve' }, realClock), /Ordinary approval/)
     await f.update(0, 'passed')
     await f.update(1, 'passed')
     const reviewed = await f.store.read()
@@ -2169,19 +2198,16 @@ for (const disposition of ['false_positive', 'accepted_noncritical'] as const) {
       boundary: { stage: 'awaiting_task_review', wait: 'awaiting-human' }, events: [], agentProfiles: [], verificationRecord: reviewed,
     }).actionRequired
     assert.ok(!dashboard?.actions.some(a => a.id === 'manual-review-failures'))
-    assert.equal(dashboard?.failureReviewItems?.[0]?.status, 'passed')
+    assert.equal(dashboard?.failureReviewItems, undefined)
     assert.equal(dashboard?.actions[0].label, 'Continue (approve task)')
     assert.equal(dashboard?.actions[0].disabled, false)
     assert.ok(!dashboard?.actions.some(a => a.command === '/task-repair'))
-    assert.match(dashboard?.failureReviewItems?.map(i => i.observation).join('\n') ?? '', /Embedded SVG needs no external resource/)
+    assert.match(failureReviewItems(reviewed)[0].observation, /Embedded SVG needs no external resource/)
     const approved = await decideTask(f.state, { kind: 'approve' }, realClock)
     await assertAcceptedReport(approved, realClock)
     await assert.rejects(decideTask(f.state, { kind: 'grant', identity: request.identity,
       reportId: request.reportId, repairs: 1, timeMs: 300_000, reason: 'Repair' }, realClock), /No actionable failure/)
-    await decideTask(f.state, { ...request, disposition: 'request_fix', reason: 'Actually this needs correction.' }, realClock)
-    assert.equal(manualReviewSubmission(await f.store.read()).kind, 'grant')
-    await assert.rejects(decideTask(f.state, { kind: 'approve' }, realClock), /Ordinary approval/)
-    await decideTask(f.state, request, realClock)
+    await assert.rejects(decideTask(f.state, { ...request, disposition: 'request_fix' }, realClock), /already complete/)
     const next = await f.store.read()
     assert.ok(next.report)
     next.report.id = 'new-report'
@@ -2191,6 +2217,34 @@ for (const disposition of ['false_positive', 'accepted_noncritical'] as const) {
     assert.equal(manualReviewSubmission(await f.store.read()).kind, 'grant')
   })
 }
+
+test('manual repair preserves accepted findings and starts a fresh checklist after verification', async t => {
+  const f = await manualFixture(t)
+  const record = await f.store.read()
+  const report = record.report
+  assert.ok(report)
+  report.readiness = 'issues_remaining'
+  report.criteria[0].evidence[0].outcome = 'fail'
+  report.unresolved = ['good']
+  await f.store.write(record)
+  const current = { identity: report.identity, reportId: report.id }
+  await decideTask(f.state, { ...current, kind: 'review_failure', failureId: 'good',
+    disposition: 'accepted_noncritical', reason: 'Accept this finding.' }, realClock)
+  await decideTask(f.state, { ...current, kind: 'complete_failure_review', reason: 'Start manual checks.' }, realClock)
+  await f.update(0, 'failed', 'Paddle leaves the board.')
+  assert.equal(manualReviewSubmission(await f.store.read()).kind, 'grant')
+  await assert.rejects(decideTask(f.state, { kind: 'approve' }, realClock), /Ordinary approval/)
+  const granted = await decideTask(f.state, latestTaskRepairRequest(report, { repairs: 1, timeMs: 300_000 }, true), realClock)
+  const pending = await f.store.read()
+  assert.ok(dismissedRepairItemIds(pending).has('good'))
+  assert.match(pending.humanRepairRequests[0].feedback, /Paddle leaves the board/)
+  assert.match(pending.humanRepairRequests[0].feedback, /Accept this finding/)
+  await runTaskVerification(granted, new AbortController().signal, f.dependencies)
+  const next = await f.store.read()
+  assert.notEqual(next.report?.id, report.id)
+  assert.equal(next.manualReviews.at(-1)?.failureReviewCompletedAt, undefined)
+  assert.deepEqual(next.manualReviews.at(-1)?.items.map(i => i.status), ['not_checked', 'not_checked'])
+})
 
 test('mixed finding decisions keep real issues blocking and include all human instructions in repair', async t => {
   const f = await manualFixture(t)
@@ -2310,8 +2364,6 @@ for (const unresolved of [
 
 test('likely findings and check failures can be individually dismissed without hiding raw evidence', async t => {
   const f = await manualFixture(t)
-  await f.update(0, 'passed')
-  await f.update(1, 'passed')
   const record = await f.store.read()
   assert.ok(record.report)
   record.report.readiness = 'issues_remaining'
@@ -2331,6 +2383,10 @@ test('likely findings and check failures can be individually dismissed without h
     await decideTask(f.state, { kind: 'review_failure', identity: record.report.identity,
       reportId: record.report.id, failureId, disposition: 'false_positive', reason: 'Confirmed validator error.' }, realClock)
   }
+  await decideTask(f.state, { kind: 'complete_failure_review', identity: record.report.identity,
+    reportId: record.report.id, reason: 'Reviewed both findings.' }, realClock)
+  await f.update(0, 'passed')
+  await f.update(1, 'passed')
   assert.equal(manualReviewSubmission(await f.store.read()).kind, 'approve')
   const approved = await decideTask(f.state, { kind: 'approve' }, realClock)
   assert.deepEqual(await assertAcceptedReport(approved, realClock), record.report)
@@ -2377,7 +2433,8 @@ for (const regression of [false, true]) {
     f.record.criteria = names.map((name, i) => ({ id: `T1:AC${i + 1}`, text: `${name} is good` }))
     f.record.plan = { ...f.plan, criteria: f.record.criteria, obligations: names.map((name, i) => ({
       id: `file-${i}`, criterionId: `T1:AC${i + 1}`, expected: `${name} is good`, method: 'automated',
-      command: `node -e "if(require('fs').readFileSync('${name}','utf8') !== 'good') throw Error('Defect in ${name}')"`,
+      commandProtocol: 'verdict-v1',
+      command: assertionCommand(`require('fs').readFileSync('${name}','utf8') === 'good'`),
     })) }
     await f.store.write(f.record)
     f.dependencies.repair = async (state, feedback) => {
@@ -2930,9 +2987,9 @@ test('each criterion has three durable repair attempts and exhaustion does not b
   const f = await fixture(t, 3)
   f.record.criteria.push({ id: 'T1:AC2', text: 'Second behavior works' })
   f.plan.criteria = f.record.criteria
-  f.plan.obligations[0].command = 'node -e "process.exit(1)"'
+  f.plan.obligations[0].command = assertionCommand('false')
   f.plan.obligations.push({ id: 'second', criterionId: 'T1:AC2', expected: 'Second behavior works',
-    method: 'automated', command: 'node -e "if(!require(\'fs\').existsSync(\'second.txt\')) process.exit(1)"' })
+    method: 'automated', commandProtocol: 'verdict-v1', command: assertionCommand("require('fs').existsSync('second.txt')") })
   f.record.plan = f.plan
   await f.store.write(f.record)
   f.dependencies.repair = async (state, feedback) => {
@@ -3061,7 +3118,7 @@ test('per-item ledger rejects old format and unscoped or over-budget repair usag
 
 test('multiple failed obligations in one AC share its three attempts', async t => {
   const f = await fixture(t, 3)
-  f.plan.obligations[0].command = 'node -e "process.exit(1)"'
+  f.plan.obligations[0].command = assertionCommand('false')
   f.plan.obligations.push({ ...f.plan.obligations[0], id: 'another-obligation' })
   await f.store.write(f.record)
   f.dependencies.repair = async state => state
@@ -3070,4 +3127,71 @@ test('multiple failed obligations in one AC share its three attempts', async t =
   assert.equal(record.invocations.filter(i => i.kind === 'repair').length, 3)
   assert.deepEqual(record.report?.usage.repairItems, [{ id: 'T1:AC1', used: 3, limit: 3 }])
   assert.equal(record.report?.criteria[0].status, 'not_met')
+})
+
+for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'write'] as const) {
+  test(`broken acceptance command receives one bounded correction (${scenario})`, async t => {
+    const f = await fixture(t)
+    const obligation = f.plan.obligations[0]
+    const valid = obligation.command
+    assert.ok(valid)
+    const broken = 'node -e "const pattern = /[/"'
+    obligation.command = broken
+    await f.store.write(f.record)
+    if (scenario === 'fail') await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+    let corrections = 0
+    f.dependencies.correctCommand = async (_, prompt, operation, planning) => {
+      corrections++
+      assert.equal(planning.context.maxSubmissions, 1)
+      assert.ok(operation.remainingMs() > 0)
+      assert.match(prompt, /Invalid regular expression/)
+      assert.ok(prompt.includes(JSON.stringify(broken)))
+      assert.ok(prompt.includes(obligation.expected))
+      const command = scenario === 'broken' ? 'missing-epic-test-executable' :
+        scenario === 'unchanged' ? broken :
+        scenario === 'write' ? 'echo bad > candidate.txt && ' + valid : valid
+      return {
+        role: 'verification-planner', output: '', stderr: '', stdoutLogPath: 'test', exitCode: 0,
+        acceptancePlan: {
+          plan: { ...f.plan, obligations: [{ ...obligation, command,
+            expected: scenario === 'weakened' ? 'Something else' : obligation.expected }] },
+          submissions: [{ callId: '1', accepted: true, issues: [] }], exhausted: false,
+        },
+      }
+    }
+    await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+    const record = await f.store.read()
+    assert.equal(corrections, 1)
+    assert.equal(record.plan?.obligations[0].command, broken)
+    assert.equal(await fs.readFile(path.join(f.root, 'candidate.txt'), 'utf8'), 'good')
+    assert.equal(record.invocations.filter(i => i.kind === 'repair').length, scenario === 'fail' ? 1 : 0)
+    const first = record.cycles[0]
+    const artifacts = new Set(first.artifacts.filter(a => a.endsWith('-command.json')))
+    assert.equal(artifacts.size, ['unchanged', 'weakened'].includes(scenario) ? 1 : 2)
+    assert.match(JSON.parse(await fs.readFile([...artifacts][0], 'utf8')).stderr, /Invalid regular expression/)
+    if (scenario === 'pass' || scenario === 'fail') {
+      assert.equal(first.evidence[0].outcome, scenario)
+      assert.equal(record.report?.readiness, 'verified')
+      assert.ok(record.cycles.every(c => c.evidence[0].reproduction === valid))
+    } else {
+      assert.equal(record.cycles.length, 1)
+      assert.equal(first.evidence[0].outcome, 'inconclusive')
+      assert.equal(record.report?.criteria[0].status, 'manual_review_pending')
+      assert.equal(record.report?.readiness, 'needs_manual_confirmation')
+      assert.equal(record.schedule.phase, 'done')
+      await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+      const resumed = await f.store.read()
+      assert.equal(corrections, 1)
+      assert.equal(resumed.cycles.length, 2)
+      assert.equal(resumed.cycles[1].artifacts.some(a => a.endsWith('-command.json')), false)
+      assert.equal(resumed.report?.readiness, 'needs_manual_confirmation')
+    }
+  })
+}
+
+test('legacy exit-code-only verification plans are explicitly incompatible', async t => {
+  const f = await fixture(t)
+  delete f.plan.obligations[0].commandProtocol
+  await f.store.write(f.record)
+  await assert.rejects(f.store.read(), /Incompatible acceptance command.*verdict-v1.*No migration/)
 })

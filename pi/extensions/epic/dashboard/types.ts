@@ -119,6 +119,7 @@ export interface FailureReviewItem {
 }
 
 export interface DashboardAction {
+  readonly submissionKind?: ReturnType<typeof import('./manual-review-submission.ts').manualReviewSubmission>['kind']
   readonly disabled?: boolean
   readonly manualReview?: ManualReview
   readonly itemId?: string

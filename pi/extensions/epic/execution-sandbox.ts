@@ -118,6 +118,17 @@ async function initializeExecutionSandbox(root: string): Promise<void> {
   initializedRoot = repositoryRoot
 }
 
+export async function wrapReadOnlyCommand(root: string, command: string, signal: AbortSignal): Promise<string> {
+  await initializeExecutionSandbox(root)
+  const { filesystem } = executionSandboxConfig(root)
+  return SandboxManager.wrapWithSandbox(
+    quoteProcessInvocation('/bin/sh', ['-c', command]),
+    undefined,
+    { filesystem: { ...filesystem, denyWrite: [...filesystem.denyWrite, realpathSync(root)] } },
+    signal
+  )
+}
+
 export async function wrapSandboxedInvocation(
   root: string,
   command: string,

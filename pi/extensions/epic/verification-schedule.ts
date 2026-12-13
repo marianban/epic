@@ -64,7 +64,8 @@ function cycleWork(
     const failed = evidence.some((e) => e.outcome === 'fail' || e.outcome === 'likely-fail')
     const pending = obligations.some(
       (o) =>
-        !evidence.some((e) => e.obligationId === o.id && e.outcome === 'pass')
+        !evidence.some((e) => e.obligationId === o.id &&
+          (e.outcome === 'pass' || (e.outcome === 'inconclusive' && e.correctionExhausted)))
     )
     if (pending)
       work.push({

@@ -32,6 +32,7 @@ import {
 import { finalizeReviewReport } from './verification-report.ts'
 
 export interface VerificationDependencies {
+  correctCommand: import('./verification-command-correction.ts').CorrectionPlanner
   createFindingId(): string
   clock: EpicClock
   timer: EpicTimer

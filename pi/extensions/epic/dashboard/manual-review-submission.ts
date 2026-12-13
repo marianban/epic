@@ -1,11 +1,11 @@
-import { canRepairReviewedTask, reviewFailures } from '../failure-review.ts'
+import { canRepairReviewedTask } from '../failure-review.ts'
 import { currentManualReview } from '../manual-review.ts'
-import { canApproveTask } from '../task-review-policy.ts'
+import { canApproveTask, reviewPhase } from '../task-review-policy.ts'
 import { hasPendingFinalVerification } from '../final-verification-status.ts'
 import type { TaskVerificationRecord } from '../verification-types.ts'
 
 export function manualReviewSubmission(record: TaskVerificationRecord): {
-  kind: 'approve' | 'grant' | 'verify' | 'incomplete'
+  kind: 'manual' | 'approve' | 'grant' | 'verify' | 'incomplete'
   label: string
 } {
   if (!record.report) throw new Error('No human-review report is available.')
@@ -18,10 +18,12 @@ export function manualReviewSubmission(record: TaskVerificationRecord): {
   }
   if (hasPendingFinalVerification(record))
     return { kind: 'verify', label: 'Continue (+15 minutes)' }
-  if (!canApproveTask(record)) {
-    if (reviewFailures(record).length)
-      return { kind: 'incomplete', label: 'Continue (complete failure review)' }
+  const phase = reviewPhase(record)
+  if (phase === 'resolved')
+    return { kind: 'manual', label: 'Continue to manual review' }
+  if (phase === 'failures')
+    return { kind: 'incomplete', label: 'Continue (complete failure review)' }
+  if (!canApproveTask(record))
     return { kind: 'incomplete', label: 'Continue (complete manual review)' }
-  }
   return { kind: 'approve', label: 'Continue (approve task)' }
 }

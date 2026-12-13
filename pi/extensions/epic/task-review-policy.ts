@@ -3,18 +3,20 @@ import { hasPendingFinalVerification } from './final-verification-status.ts'
 import { reviewFailures, isFailureDismissed } from './failure-review.ts'
 import type { HumanReviewReport, TaskVerificationRecord } from './verification-types.ts'
 
+export function reviewPhase(record: TaskVerificationRecord): 'failures' | 'resolved' | 'manual' {
+  const failures = reviewFailures(record)
+  if (!failures.length) return 'manual'
+  if (!failures.every(isFailureDismissed)) return 'failures'
+  return currentManualReview(record).failureReviewCompletedAt === undefined ? 'resolved' : 'manual'
+}
+
 export function canApproveTask(record: TaskVerificationRecord): boolean {
   const report = record.report
   if (!report) throw new Error('No human-review report is available.')
-  if (hasPendingFinalVerification(record)) return false
-  const failures = reviewFailures(record)
-  if (failures.some(f => !isFailureDismissed(f) && (f.likely || report.readiness === 'issues_remaining' || f.decision?.kind === 'request_fix'))) return false
-  const items = currentManualReview(record).items
-  if (items.some((item) => item.status === 'failed')) return false
-  if (failures.length > 0 && failures.every(isFailureDismissed)) return true
-  if (items.some((item) => item.status !== 'passed')) return false
-  return report.readiness === 'verified' ||
-    (report.readiness === 'needs_manual_confirmation' && items.length > 0)
+  if (hasPendingFinalVerification(record) || reviewPhase(record) !== 'manual') return false
+  const { items, failureReviewCompletedAt } = currentManualReview(record)
+  return items.length > 0 && items.every(item => item.status === 'passed') &&
+    (report.readiness !== 'issues_remaining' || failureReviewCompletedAt !== undefined)
 }
 
 /** Missing evidence is not a defect that an implementation repair can address. */

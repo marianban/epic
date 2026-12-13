@@ -6,7 +6,7 @@ import {
   humanRepairFeedback,
 } from './manual-review.ts'
 import type { EpicDomainState, EpicClock } from './types.ts'
-import { assertTaskRepairAvailable, canApproveTask } from './task-review-policy.ts'
+import { assertTaskRepairAvailable, canApproveTask, reviewPhase } from './task-review-policy.ts'
 import type {
   TaskDecisionRequest,
   HumanReviewReport,
@@ -29,6 +29,7 @@ export async function decideTask(
       'revise_criteria',
       'update_manual_review',
       'review_failure',
+      'complete_failure_review',
     ].includes(request.kind)
   )
     throw new Error(`Unsupported task decision: ${request.kind}`)
@@ -48,7 +49,16 @@ export async function decideTask(
     )
   const manualReview = currentManualReview(record)
   assertManualReviewTask(state, manualReview)
+  if (request.kind === 'complete_failure_review') {
+    if (reviewPhase(record) !== 'resolved' || hasPendingFinalVerification(record))
+      throw new Error('Resolve all findings and finish verification before starting manual review.')
+    manualReview.failureReviewCompletedAt = clock.nowMs()
+    await store.write(record)
+    return { ...state, failureReason: undefined }
+  }
   if (request.kind === 'review_failure') {
+    if (manualReview.failureReviewCompletedAt !== undefined)
+      throw new Error('Failure review is already complete for this report.')
     if (!reviewFailures(record).some(f => f.id === request.failureId) ||
         !['request_fix', 'false_positive', 'accepted_noncritical', 'not_checked'].includes(request.disposition))
       throw new Error('Failure decision requires a finding from the current report and a valid disposition.')
@@ -65,6 +75,8 @@ export async function decideTask(
     return { ...state, failureReason: undefined }
   }
   if (request.kind === 'update_manual_review') {
+    if (reviewPhase(record) !== 'manual')
+      throw new Error('Complete failure review before editing manual review steps.')
     const item = manualReview.items.find((i) => i.id === request.itemId)
     if (
       !item ||
@@ -150,8 +162,8 @@ export async function decideTask(
     identity,
     reportId: report.id,
     obligations: report.unresolved,
-    reason: reviewFailures(record).some(f => f.decision && f.decision.kind !== 'request_fix')
-      ? 'User completed failure review: all recorded findings passed or were accepted without a fix.'
+    reason: manualReview.failureReviewCompletedAt !== undefined
+      ? 'All manual review steps passed after the user accepted or dismissed every finding.'
       : report.readiness === 'verified'
       ? 'All requirements verified.'
       : 'All manual review steps passed; the user verified the task despite incomplete automated evidence.',

@@ -325,7 +325,7 @@ test('failure editor requires feedback, cancellation preserves the saved item, a
   assert.deepEqual(manualReview, before)
 })
 
-test('failure checklist replaces manual steps and cycles Unchecked, Pass, Fail inline', async () => {
+test('failure checklist precedes manual steps and cycles Unchecked, Pass, Fail inline', async () => {
   const selected: DashboardAction[] = []
   const items = [
     { id: 'T1:AC2:O1', text: 'Holding Left moves the paddle left.', status: 'not_checked' as const, observation: '' },
@@ -360,4 +360,10 @@ test('failure checklist replaces manual steps and cycles Unchecked, Pass, Fail i
   component.handleInput('\r')
   await nextInput()
   assert.equal(selected.at(-1)?.id, 'submit')
+  component.setState({ ...state, failureReviewItems: undefined })
+  assert.match(component.render(100).join('\n'), /Manual Review Steps/)
+  component.handleInput(' ')
+  await nextInput()
+  assert.equal(selected.at(-1)?.id, 'manual-review-update')
+  assert.equal(selected.at(-1)?.itemId, manualReview.items[0].id)
 })

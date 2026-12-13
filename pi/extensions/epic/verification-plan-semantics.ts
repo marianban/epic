@@ -126,6 +126,8 @@ export function planSemanticIssues(
           'expected an observation/assertion (text, visible, or inspect)'
         )
     }
+    if (obligation.command !== undefined && obligation.commandProtocol !== 'verdict-v1')
+      add(`${prefix}.commandProtocol`, 'invalid_command_protocol', 'Incompatible acceptance command. Expected commandProtocol verdict-v1.')
     if (!methodKnown) return
     if (
       obligation.method === 'automated' &&

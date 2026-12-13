@@ -16,7 +16,7 @@ import { validateAcceptanceEvidence } from './acceptance-validation.ts'
 import { BrowserExecution } from './browser-execution.ts'
 import { openBrowserBridge } from './browser-bridge.ts'
 import { browserProbeArtifacts } from './browser-evidence-types.ts'
-import { verifyCommand } from './verification-command.ts'
+import { verifyPlannedCommand } from './verification-command-correction.ts'
 import { persistImmutableJsonArtifact } from './persistence.ts'
 import { hasBlockedPrerequisites } from './verification-schedule.ts'
 import { obligationProblems } from './verification-problems.ts'
@@ -140,14 +140,8 @@ export async function executeVerificationCycle(
             result = await browser.scenario(obligation, obligation.steps)
           else if (obligation.command)
             result = await retry(() =>
-              verifyCommand(
-                obligation,
-                state.repositoryRoot,
-                root,
-                identity,
-                cycle.attempt,
-                operation,
-                dependencies.maxOutputBytes
+              verifyPlannedCommand(
+                state, plan, obligation, cycle, record, store, root, operation, dependencies
               )
             )
           else

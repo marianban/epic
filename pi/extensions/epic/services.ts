@@ -750,6 +750,9 @@ export function createEpicServices(
         ctx.signal ? AbortSignal.any([signal, ctx.signal]) : signal,
         {
           clock,
+          correctCommand: (current, prompt, operation, planning) =>
+            runRoleInvocation(current, 'verification-planner', prompt, 'acceptance command correction',
+              current.tasks?.[current.currentTaskIndex]?.id, randomUUID(), operation, planning),
           createFindingId: randomUUID,
           timer: dependencies.timer,
           executablePath: configuration.checks.browserSmoke.executablePath,

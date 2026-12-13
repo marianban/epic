@@ -33,6 +33,7 @@ export interface AcceptanceEvidence {
   /** Verification attempt identifier, independent of candidate file contents. */
   identity: string
   reproduction?: string
+  correctionExhausted?: boolean
   conclusion?: RecordedBrowserConclusion
 }
 export interface VerificationWorkItem {
@@ -61,6 +62,11 @@ export interface BrowserEvidenceReview {
   result: ReviewResult
   limitations: string[]
 }
+export interface CommandCorrection {
+  obligationId: string
+  diagnostic: string
+  command?: string
+}
 export interface VerificationCycle {
   kind: 'initial_full' | 'targeted' | 'final_full'
   target?: VerificationWorkItem
@@ -75,6 +81,7 @@ export interface VerificationCycle {
   full?: CheckSuiteResult
   smoke?: BrowserSmokeResult
   review?: ReviewResult
+  commandCorrections?: CommandCorrection[]
   evidenceReviews: BrowserEvidenceReview[]
   browserOpened?: true
   evidence: AcceptanceEvidence[]
@@ -125,6 +132,7 @@ export interface ManualReviewItem {
   updatedAt: number
 }
 export interface ManualReview {
+  failureReviewCompletedAt?: number
   taskId: string
   identity: string
   reportId: string
@@ -211,6 +219,12 @@ export type TaskDecisionRequest =
       identity: string
       reportId: string
       timeMs: number
+      reason: string
+    }
+  | {
+      kind: 'complete_failure_review'
+      identity: string
+      reportId: string
       reason: string
     }
   | {

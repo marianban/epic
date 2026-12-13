@@ -1,0 +1,53 @@
+import { redactSecrets } from './tools.ts'
+import type {
+  AcceptanceEvidence,
+  VerificationObligation,
+} from './verification-types.ts'
+
+export const commandInstructions = `Set commandProtocol to "verdict-v1" for every command. After evaluating the assertion, emit exactly one JSON object on stdout with outcome "pass" (exit 0) or "fail" (exit 10) and a nonempty observation describing what was measured. Send diagnostics to stderr. On execution errors emit no verdict. Never convert exceptions or arbitrary nonzero exits to assertion failures.`
+
+export function assertCommandProtocol(
+  obligation: VerificationObligation
+): void {
+  if (
+    obligation.command !== undefined &&
+    obligation.commandProtocol !== 'verdict-v1'
+  )
+    throw new Error(
+      `Incompatible acceptance command for ${obligation.id}. Expected commandProtocol verdict-v1. No migration was applied.`
+    )
+}
+
+export function commandVerdict(
+  code: number | null,
+  stdout: string,
+  truncated: boolean
+): Pick<AcceptanceEvidence, 'outcome' | 'actual' | 'gap'> {
+  const missing = (reason: string) => ({
+    outcome: 'inconclusive' as const,
+    gap: 'inconclusive' as const,
+    actual: `Verification command returned no reliable verdict (${reason}, exit ${code ?? 'signal'}).`,
+  })
+  if (truncated) return missing('stdout truncated')
+  if (!stdout.trim()) return missing('empty stdout')
+  let value
+  try {
+    value = JSON.parse(stdout)
+  } catch {
+    return missing('invalid JSON')
+  }
+  if (
+    !value ||
+    !['pass', 'fail'].includes(value.outcome) ||
+    typeof value.observation !== 'string' ||
+    !value.observation.trim() ||
+    Object.keys(value).length !== 2
+  )
+    return missing('invalid verdict')
+  if (code !== (value.outcome === 'pass' ? 0 : 10))
+    return missing('contradictory exit code')
+  return {
+    outcome: value.outcome,
+    actual: redactSecrets(value.observation.trim()),
+  }
+}

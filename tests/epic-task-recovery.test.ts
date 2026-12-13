@@ -5,7 +5,7 @@ import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
-import { createActor, toPromise, waitFor } from 'xstate'
+import { createActor, waitFor } from 'xstate'
 import { hashPlan } from '../pi/extensions/epic/plan-review.ts'
 import { getTaskDiff } from '../pi/extensions/epic/diff.ts'
 import {
@@ -50,7 +50,7 @@ function task(): EpicTask {
     implementation: [],
     acceptanceCriteria: [],
     verification: [],
-    manualReviewSteps: [],
+    manualReviewSteps: ['Inspect package metadata.'],
     risks: [],
     requiredChecks: [],
     deferredChecks: [],
@@ -450,11 +450,6 @@ test('task decomposition does not retry an agent execution failure', async () =>
   }
 })
 
-async function nextTurn(): Promise<void> {
-  await new Promise<void>((resolve) => queueMicrotask(resolve))
-  await new Promise<void>((resolve) => setImmediate(resolve))
-}
-
 function services(calls: string[]): ReturnType<typeof createEpicServices> {
   return createEpicServices(
     context(),
@@ -612,27 +607,10 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
         },
       }
     )
-    const actor = createActor(createTaskExecutionMachine(epicServices), {
-      input: { domain: initial },
-    })
-    actor.start()
-    actor.send({ type: 'TASK.APPROVE' })
-    for (let turn = 0; turn < 30; turn += 1) {
-      await nextTurn()
-      await new Promise<void>((resolve) => setTimeout(resolve, 20))
-    }
-    assert.equal(actor.getSnapshot().value, 'awaitingReview')
-    actor.send({ type: 'TASK.APPROVE' })
-    for (let turn = 0; turn < 10 && actor.getSnapshot().status !== 'done'; turn++) { await nextTurn(); await new Promise<void>(resolve => setTimeout(resolve, 20)) }
-    assert.equal(actor.getSnapshot().status, 'done')
-    const output = actor.getSnapshot().output as {
-      kind: string
-      domain: EpicDomainState
-    }
-    assert.equal(output.kind, 'completed')
+    const accepted = await awaitingAcceptedTask(initial, epicServices)
     assert.deepEqual(calls, ['verification-planner', 'reviewer'])
 
-    const checkpointed = await epicServices.checkpointTask(output.domain)
+    const checkpointed = await epicServices.checkpointTask(accepted)
     assert.equal(checkpointed.checkpoint?.kind, 'task')
     assert.equal(checkpointed.checkpoint?.ordinal, 1)
     const checkpoint = checkpointed.checkpoint
@@ -660,7 +638,6 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
     assert.match(implementerPrompts[0], /Package metadata exists/)
     assert.ok(implementerPrompts[0].indexOf('# Project Handoff') < implementerPrompts[0].indexOf('Implement only the current approved task'))
     assert.equal(await fs.readFile(currentTaskArtifactPath(nextState), 'utf8'), '# Task 2\n')
-    actor.stop()
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
@@ -677,8 +654,19 @@ async function awaitingAcceptedTask(
     actor.start()
     actor.send({ type: 'TASK.APPROVE' })
     await waitFor(actor, snapshot => snapshot.value === 'awaitingReview', { timeout: 5_000 })
+    const record = await new VerificationStore(taskVerificationPath(state), {
+      now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0,
+    }).read()
+    const review = record.manualReviews.at(-1)
+    assert.ok(review)
+    actor.send({ type: 'TASK.DECIDE', request: {
+      kind: 'update_manual_review', identity: review.identity, reportId: review.reportId,
+      itemId: review.items[0].id, status: 'passed', observation: '', reason: 'Inspected package metadata.',
+    } })
+    await waitFor(actor, snapshot => snapshot.value === 'awaitingReview', { timeout: 5_000 })
     actor.send({ type: 'TASK.APPROVE' })
-    const output = validateTaskExecutionResult(await toPromise(actor))
+    const done = await waitFor(actor, snapshot => snapshot.status === 'done', { timeout: 5_000 })
+    const output = validateTaskExecutionResult(done.output)
     assert.equal(output.kind, 'completed')
     return output.domain
   } finally {

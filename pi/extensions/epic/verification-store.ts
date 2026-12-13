@@ -1,3 +1,4 @@
+import { assertCommandProtocol } from './verification-command-verdict.ts'
 import { implementationNote } from './task-history.ts'
 import { validateFindingHistory } from './finding-reconciliation.ts'
 import { canRepairItem, repairItemUsage } from './repair-allowance.ts'
@@ -55,6 +56,7 @@ export class VerificationStore {
       !Array.isArray(value.decisions)
     )
       throw new Error('Invalid task verification ledger.')
+    value.plan?.obligations.forEach(assertCommandProtocol)
     validateFindingHistory(value.findings, value.findingReviews)
     validateManualReviews(value)
     validateFailureDecisions(value)
@@ -69,6 +71,15 @@ export class VerificationStore {
       if (!value.cycles.some(c => c.id === review.cycleId)) throw new Error('Finding review references an unknown cycle.')
     }
     for (const cycle of value.cycles) {
+      if (cycle.commandCorrections !== undefined && (
+        !Array.isArray(cycle.commandCorrections) ||
+        cycle.commandCorrections.some(entry => {
+          const original = cycle.plan?.obligations.find(o => o.id === entry?.obligationId)
+          return !original?.command || typeof entry.diagnostic !== 'string' || !entry.diagnostic.trim() ||
+            (entry.command !== undefined && (typeof entry.command !== 'string' ||
+              !entry.command.trim() || entry.command.trim() === original.command.trim()))
+        })
+      )) throw new Error('Invalid persisted verification command correction.')
       if (cycle.review) validateReviewResult(cycle.review)
       if (!['initial_full', 'targeted', 'final_full'].includes(cycle.kind) ||
           typeof cycle.completed !== 'boolean' || !Number.isSafeInteger(cycle.candidateRevision) || cycle.candidateRevision < 0 ||

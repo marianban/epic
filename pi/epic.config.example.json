@@ -9,7 +9,7 @@
   "agentTimeoutMs": 300000,
   "maxOutputBytes": 20000,
   "maxRepairsPerItem": 3,
-  "maxAcceptancePlanRepairs": 2,
+  "maxAcceptancePlanRepairs": 4,
   "maxTaskInfrastructureRetries": 1,
   "taskVerificationTimeoutMs": 1800000,
   "checks": {

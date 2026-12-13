@@ -269,11 +269,7 @@ for (const readiness of ['verified', 'issues_remaining', 'needs_manual_confirmat
     assert.doesNotMatch(checkpoint.message ?? '', /Reverify/)
     if (readiness === 'verified') {
       assert.equal(checkpoint.message, undefined)
-      assert.deepEqual(checkpoint.actions[0], {
-        id: 'approve-task-results',
-        label: 'Continue',
-        kind: 'primary',
-      })
+      assert.deepEqual(checkpoint.actions, [])
     } else {
       assert.ok(!checkpoint.actions.some((action) => action.label === 'Continue'))
       if (readiness === undefined) {
