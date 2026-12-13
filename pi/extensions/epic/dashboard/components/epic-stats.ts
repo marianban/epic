@@ -1,3 +1,4 @@
+import { criteriaLines, criteriaTags } from './criteria-tags.ts'
 import type { Component } from '@earendil-works/pi-tui'
 import {
   hyperlink,
@@ -34,18 +35,32 @@ function progressBar(
 }
 
 function progressGrid(
-  rows: readonly { label: string; metric: ProgressMetric }[],
+  epic: EpicDashboardState,
   width: number,
   preferredBarWidth: number,
   theme: Theme,
-  rightColumn: readonly RightColumnRow[] = []
+  rightColumn: readonly RightColumnRow[]
 ): string[] {
+  const rows = [
+    { label: 'Tasks', metric: epic.tasks },
+    { label: 'Criteria', metric: epic.criteria },
+  ]
   const labelWidth = Math.max(...rows.map(({ label }) => visibleWidth(label)))
-  const countWidth = Math.max(
-    ...rows.map(({ metric }) =>
-      visibleWidth(`${metric.completed} / ${metric.total}`)
-    )
+  const parts = criteriaTags(
+    {
+      passed: epic.criteria.completed,
+      failed: 0,
+      inconclusive: 0,
+      total: epic.criteria.total,
+    },
+    theme
   )
+  const counts = rows.map(({ label, metric }) =>
+    label === 'Criteria'
+      ? parts.join(' ')
+      : theme.fg('muted', `${metric.completed} / ${metric.total}`)
+  )
+  const countWidth = Math.max(...counts.map((count) => visibleWidth(count)))
   const percentWidth = Math.max(
     ...rows.map(({ metric }) => visibleWidth(`${Math.round(metric.percent)}%`))
   )
@@ -58,17 +73,26 @@ function progressGrid(
   const fixedWidth = labelWidth + countWidth + percentWidth + 3
   const reservedRightColumnWidth =
     rightColumn.length === 0 ? 0 : rightColumnWidth + RIGHT_COLUMN_GAP
+  if (width < fixedWidth + reservedRightColumnWidth) {
+    return [
+      theme.fg('muted', 'Tasks'.padEnd(labelWidth)) + ' ' + counts[0],
+      ...criteriaLines(parts, width, theme),
+      ...rightColumn.map(({ label, value }) =>
+        theme.fg('muted', label + ' ' + value)
+      ),
+    ]
+  }
   const barWidth = Math.min(
     preferredBarWidth,
     Math.max(0, width - fixedWidth - reservedRightColumnWidth)
   )
 
   return rows.map(({ label, metric }, index) => {
-    const count = `${metric.completed} / ${metric.total}`
+    const count = counts[index]
     const percent = `${Math.round(metric.percent)}%`
     const row = [
       theme.fg('muted', label.padEnd(labelWidth)),
-      theme.fg('muted', count.padStart(countWidth)),
+      ' '.repeat(countWidth - visibleWidth(count)) + count,
       progressBar(metric, barWidth, theme),
       theme.fg('text', percent.padStart(percentWidth)),
     ].join(' ')
@@ -148,75 +172,30 @@ export class EpicStats implements Component {
     const epic = this.state.epic
     const innerWidth = Math.max(0, width - 4)
     const compact = width < COMPACT_BREAKPOINT
-    const lines = compact
-      ? this.renderCompact(epic, innerWidth, width)
-      : this.renderWide(epic, innerWidth, width)
+    const theme = this.theme
+    const progressRows = progressGrid(
+      epic,
+      innerWidth,
+      compact ? COMPACT_BAR_WIDTH : WIDE_BAR_WIDTH,
+      theme,
+      [
+        {
+          label: 'Time',
+          value: formatDuration(epic.agentTimeMs),
+        },
+        { label: 'Tokens', value: formatTokenUsage(epic.tokens) },
+      ]
+    )
+    const lines = [
+      framedTop(width, 'EPIC', theme),
+      framedLine(titleLine(epic, innerWidth, theme), width, theme),
+      framedLine(runIdLine(epic, innerWidth, theme), width, theme),
+      framedLine('', width, theme),
+      ...progressRows.map((row) => framedLine(row, width, theme)),
+      framedBottom(width, theme),
+    ]
     this.cachedWidth = width
     this.cachedLines = lines
     return lines
-  }
-
-  private renderWide(
-    epic: EpicDashboardState,
-    innerWidth: number,
-    width: number
-  ): string[] {
-    const theme = this.theme
-    const progressRows = progressGrid(
-      [
-        { label: 'Tasks', metric: epic.tasks },
-        { label: 'Criteria', metric: epic.criteria },
-      ],
-      innerWidth,
-      WIDE_BAR_WIDTH,
-      theme,
-      [
-        {
-          label: 'Time',
-          value: formatDuration(epic.agentTimeMs),
-        },
-        { label: 'Tokens', value: formatTokenUsage(epic.tokens) },
-      ]
-    )
-    return [
-      framedTop(width, 'EPIC', theme),
-      framedLine(titleLine(epic, innerWidth, theme), width, theme),
-      framedLine(runIdLine(epic, innerWidth, theme), width, theme),
-      framedLine('', width, theme),
-      ...progressRows.map((row) => framedLine(row, width, theme)),
-      framedBottom(width, theme),
-    ]
-  }
-
-  private renderCompact(
-    epic: EpicDashboardState,
-    innerWidth: number,
-    width: number
-  ): string[] {
-    const theme = this.theme
-    const progressRows = progressGrid(
-      [
-        { label: 'Tasks', metric: epic.tasks },
-        { label: 'Criteria', metric: epic.criteria },
-      ],
-      innerWidth,
-      COMPACT_BAR_WIDTH,
-      theme,
-      [
-        {
-          label: 'Time',
-          value: formatDuration(epic.agentTimeMs),
-        },
-        { label: 'Tokens', value: formatTokenUsage(epic.tokens) },
-      ]
-    )
-    return [
-      framedTop(width, 'EPIC', theme),
-      framedLine(titleLine(epic, innerWidth, theme), width, theme),
-      framedLine(runIdLine(epic, innerWidth, theme), width, theme),
-      framedLine('', width, theme),
-      ...progressRows.map((row) => framedLine(row, width, theme)),
-      framedBottom(width, theme),
-    ]
   }
 }

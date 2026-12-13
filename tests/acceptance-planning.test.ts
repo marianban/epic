@@ -758,7 +758,7 @@ for (const failedState of [
       now: clock.now(),
     })
     assert.equal(
-      dashboard.currentTask?.criteria.completed,
+      dashboard.currentTask?.criteria.passed,
       0,
       'Planning failure must not show stale criterion results'
     )

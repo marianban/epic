@@ -33,7 +33,7 @@ function dashboard(actionRequired: DashboardState['actionRequired'] = undefined)
       status: 'in-progress',
       agentTimeMs: 0,
       attempt: { current: 1 },
-      criteria: { completed: 0, total: 1, percent: 0 },
+      criteria: { passed: 0, failed: 0, inconclusive: 0, total: 1 },
     },
     pipeline: {
       agents: [

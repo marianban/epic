@@ -21,6 +21,7 @@ export async function openBrowserBridge(
   options: {
     invocationId: string
     probes: BrowserProbe[]
+    persistConclusion: (result: AcceptanceEvidence) => Promise<void>
     limits: BrowserProbeLimits
   }
 ): Promise<{
@@ -80,6 +81,7 @@ export async function openBrowserBridge(
           artifactRoot: scope.input.artifactRoot,
           nowMs: scope.input.nowMs,
         })
+        await options.persistConclusion(result)
         const prior = evidence.findIndex(
           (e) => e.obligationId === result.obligationId
         )

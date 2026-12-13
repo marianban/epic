@@ -194,16 +194,24 @@ export async function executeVerificationCycle(
           try {
             await retry(async () => {
               const invocationId = randomUUID()
-              const bridge = await openBrowserBridge(scope, plan, {
-                invocationId,
-                probes,
-                limits: dependencies.browserProbeLimits,
-              })
               // A new invocation must establish its own conclusions; never reuse
               // a prior pass when a later probe fails or remains inconclusive.
               cycle.evidence = cycle.evidence.filter(
                 (e) => e.method !== 'agent_browser'
               )
+              await store.write(record)
+              const bridge = await openBrowserBridge(scope, plan, {
+                invocationId,
+                probes,
+                limits: dependencies.browserProbeLimits,
+                async persistConclusion(result) {
+                  cycle.evidence = cycle.evidence.filter(
+                    (entry) => entry.obligationId !== result.obligationId
+                  )
+                  cycle.evidence.push(result)
+                  await store.write(record)
+                },
+              })
               try {
                 await dependencies.explore(
                   state,
@@ -229,12 +237,6 @@ export async function executeVerificationCycle(
                     `Invalid verifier evidence: ${errors.join(' ')}`
                   )
               } finally {
-                for (const evidence of bridge.evidence) {
-                  cycle.evidence = cycle.evidence.filter(
-                    (e) => e.obligationId !== evidence.obligationId
-                  )
-                  cycle.evidence.push(evidence)
-                }
                 cycle.artifacts.push(
                   ...probes.flatMap(browserProbeArtifacts)
                 )

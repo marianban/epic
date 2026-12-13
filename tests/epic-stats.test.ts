@@ -30,12 +30,31 @@ test('epic stats uses the concise Time label', () => {
   } as DashboardState
 
   const output = new EpicStats(dashboard, identityTheme).render(100).join('\n')
+  for (const width of [18, 32, 60, 100]) {
+    const stats = new EpicStats(dashboard, identityTheme)
+      .render(width)
+      .join('\n')
+    assert.ok(stats.includes('\x1b[38;5;16;48;5;83m 1 pass \x1b[39;49m'))
+    assert.doesNotMatch(stats, / fail | inc /)
+  }
   assert.match(output, /Time/)
   assert.doesNotMatch(output, /Agent time/)
-  const incomplete: DashboardState = { ...dashboard, epic: { ...dashboard.epic, tokens: { total: 1_000, incomplete: true } } }
-  for (const width of [60, 100]) {
-    assert.match(new EpicStats(incomplete, identityTheme).render(width).join('\n'), /Tokens\s+≥1k/)
+  const incomplete: DashboardState = {
+    ...dashboard,
+    epic: { ...dashboard.epic, tokens: { total: 1_000, incomplete: true } },
   }
-  const unavailable = { ...dashboard, epic: { ...dashboard.epic, tokens: undefined } }
-  assert.match(new EpicStats(unavailable, identityTheme).render(100).join('\n'), /Tokens\s+--/)
+  for (const width of [60, 100]) {
+    assert.match(
+      new EpicStats(incomplete, identityTheme).render(width).join('\n'),
+      /Tokens\s+≥1k/
+    )
+  }
+  const unavailable = {
+    ...dashboard,
+    epic: { ...dashboard.epic, tokens: undefined },
+  }
+  assert.match(
+    new EpicStats(unavailable, identityTheme).render(100).join('\n'),
+    /Tokens\s+--/
+  )
 })

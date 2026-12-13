@@ -5,6 +5,7 @@ import { failureReviewItems } from '../pi/extensions/epic/dashboard/failure-revi
 import { editFailureReview } from '../pi/extensions/epic/dashboard/failure-review-editor.ts'
 import { manualReviewSubmission } from '../pi/extensions/epic/dashboard/manual-review-submission.ts'
 import { finalVerificationStatus } from '../pi/extensions/epic/final-verification-status.ts'
+import { criteriaProgress } from '../pi/extensions/epic/dashboard/criteria-progress.ts'
 import { projectDashboardState } from '../pi/extensions/epic/dashboard/projection.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
@@ -1214,7 +1215,13 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
     ...f.record.plan,
     obligations: [{ ...obligation, method: 'agent_browser' as const }],
   }
-  const bridge = await openBrowserBridge(browser, plan, { invocationId: 'test-invocation', probes: [], limits: f.dependencies.browserProbeLimits })
+  const conclusions: AcceptanceEvidence[] = []
+  const bridge = await openBrowserBridge(browser, plan, {
+    invocationId: 'test-invocation',
+    probes: [],
+    limits: f.dependencies.browserProbeLimits,
+    async persistConclusion(result) { conclusions.push(result) },
+  })
   try {
     assert.equal(
       (await fetch(bridge.url, { method: 'POST', body: '{}' })).status,
@@ -1243,6 +1250,7 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
       })
       assert.equal(concluded.status, 200)
       const observed = await concluded.json() as AcceptanceEvidence
+      assert.deepEqual(conclusions[i], observed)
       const validated = await validateAcceptanceEvidence(
         [observed],
         plan,
@@ -3194,4 +3202,79 @@ test('legacy exit-code-only verification plans are explicitly incompatible', asy
   delete f.plan.obligations[0].commandProtocol
   await f.store.write(f.record)
   await assert.rejects(f.store.read(), /Incompatible acceptance command.*verdict-v1.*No migration/)
+})
+
+test('live criteria follow persisted evidence, retries, repairs and task advancement', async t => {
+  const { state, record, plan, store } = await fixture(t)
+  assert.ok(state.tasks)
+  const task = state.tasks[0]
+  task.acceptanceCriteria.push('Second', 'Third', 'Fourth', 'Fifth')
+  for (const [i, text] of task.acceptanceCriteria.entries()) {
+    if (i > 0) record.criteria.push({ id: 'T1:AC' + (i + 1), text })
+  }
+  plan.obligations = [...record.criteria, record.criteria[0]].map((criterion, i) => ({
+    ...plan.obligations[0], id: 'check' + i, criterionId: criterion.id,
+  }))
+  record.cycles.push({
+    kind: 'initial_full', completed: false, candidateRevision: 0,
+    id: 'first', identity: 'first', attempt: 1, evidence: [], evidenceReviews: [],
+    problems: [], artifacts: [], state, plan,
+  })
+  const cycle = record.cycles[0]
+  const evidence = (i: number, outcome: AcceptanceEvidence['outcome']): AcceptanceEvidence => ({
+    obligationId: plan.obligations[i].id, criterionId: plan.obligations[i].criterionId,
+    expected: 'good', actual: outcome, outcome, method: 'automated',
+    attempt: 1, identity: 'first', artifacts: [],
+  })
+  const timestamp = '2026-01-01T00:00:00.000Z'
+  const metadata = { epicId: state.epicId, createdAt: timestamp, updatedAt: timestamp }
+  const review = (taskId: string, criteriaCompleted: number) => ({
+    id: randomUUID(), epicId: state.epicId, timestamp, type: 'task_review_completed',
+    stage: 'finalizing_report' as const, payload: { taskId, criteriaCompleted, criteriaTotal: 5 },
+  })
+  const input = {
+    metadata, agentProfiles: [],
+    events: [review('previous', 5), review('previous', 2)],
+    domain: { ...state, currentTaskIndex: 1, tasks: [{ ...task, id: 'previous' }, task] },
+  }
+  async function refresh() {
+    await store.write(record)
+    return projectDashboardState({
+      ...input, verificationRecord: await store.read(),
+      boundary: { stage: 'verifying_acceptance', wait: 'active' },
+    })
+  }
+  cycle.evidence.push(evidence(0, 'pass'))
+  assert.deepEqual((await refresh()).currentTask?.criteria, {
+    passed: 0, failed: 0, inconclusive: 0, total: 5,
+  })
+  cycle.evidence.push(evidence(1, 'pass'), evidence(2, 'fail'),
+    evidence(3, 'inconclusive'), evidence(4, 'pass'), evidence(5, 'inconclusive'))
+  const mixed = await refresh()
+  assert.deepEqual(mixed.currentTask?.criteria, { passed: 2, failed: 1, inconclusive: 2, total: 5 })
+  assert.equal(mixed.epic.criteria.completed, 4)
+  cycle.completed = true
+  record.cycles.push({
+    ...cycle, kind: 'targeted', id: 'retry', identity: 'retry', attempt: 2,
+    target: { kind: 'criterion', id: 'T1:AC3', action: 'verify', feedback: 'retry' },
+    completed: false, evidence: [],
+  })
+  assert.deepEqual((await refresh()).currentTask?.criteria, mixed.currentTask?.criteria)
+  record.cycles[1].evidence.push({ ...evidence(2, 'pass'), identity: 'retry', attempt: 2 })
+  assert.equal((await refresh()).epic.criteria.completed, 5)
+  record.cycles[1].invalidated = 'candidate changed'
+  assert.equal((await refresh()).epic.criteria.completed, 2)
+  delete record.cycles[1].invalidated
+  record.invocations.push({ kind: 'repair', id: 'new', at: 1, completed: false, reason: 'fix', repairItemId: 'T1:AC3' })
+  assert.equal((await refresh()).epic.criteria.completed, 2)
+  record.cycles[1].completed = true
+  record.report = constructReviewReport(record, 'retry', 0)
+  assert.deepEqual(criteriaProgress(task, 'awaiting_task_review', record), {
+    passed: 3, failed: 0, inconclusive: 2, total: 5,
+  })
+  const completed = projectDashboardState({
+    ...input, events: [...input.events, review(task.id, 3)],
+    boundary: { stage: 'completed', wait: 'terminal' }, completedAt: timestamp,
+  })
+  assert.deepEqual(completed.epic.criteria, { completed: 5, total: 10, percent: 50 })
 })

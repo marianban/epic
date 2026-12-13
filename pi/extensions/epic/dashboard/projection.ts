@@ -1,3 +1,4 @@
+import { criteriaProgress } from './criteria-progress.ts'
 import { normalizeTokenUsage, aggregateTokenUsage } from './token-usage.ts'
 import { canRepairReviewedTask } from '../failure-review.ts'
 import { failureReviewItems } from './failure-review-items.ts'
@@ -544,21 +545,29 @@ function nonNegativeEventInteger(event: EpicEvent, field: string): number {
   return value
 }
 
-function taskCriteria(
+function reportedPasses(
   events: readonly EpicEvent[],
-  taskId: string,
-  total: number
-): ProgressMetric {
-  const latest = taskEvents(events, 'task_review_completed', taskId).at(-1)
-  if (latest === undefined) return progress(0, total)
-  const completed = nonNegativeEventInteger(latest, 'criteriaCompleted')
-  const recordedTotal = nonNegativeEventInteger(latest, 'criteriaTotal')
-  if (recordedTotal !== total) {
-    throw new Error(
-      `Event ${latest.id} criteria total ${recordedTotal} does not match task total ${total}.`
-    )
+  tasks: readonly EpicTask[]
+): number {
+  const latest = new Map<string, EpicEvent>()
+  for (const event of events) {
+    if (event.type !== 'task_review_completed') continue
+    const id = taskIdFromEvent(event)
+    if (!id) throw new Error(`Missing task ID on review event ${event.id}.`)
+    latest.set(id, event)
   }
-  return progress(completed, total)
+  let passed = 0
+  for (const task of tasks) {
+    const event = latest.get(task.id)
+    if (!event) continue
+    const count = nonNegativeEventInteger(event, 'criteriaCompleted')
+    const total = nonNegativeEventInteger(event, 'criteriaTotal')
+    if (total !== task.acceptanceCriteria.length || count > total) {
+      throw new Error(`Invalid criteria count ${count}/${total} for ${task.id} in event ${event.id}.`)
+    }
+    passed += count
+  }
+  return passed
 }
 
 function taskDiff(
@@ -660,9 +669,7 @@ function currentTask(
     attempt: input.boundary.task?.state === 'planningAcceptance' || input.boundary.task?.state === 'acceptancePlanningFailed'
       ? { current: 0 }
       : taskAttempt(input.events, taskId),
-    criteria: state.stage === 'planning_acceptance' || state.stage === 'acceptance_planning_failed'
-      ? progress(0, task.acceptanceCriteria.length)
-      : taskCriteria(input.events, taskId, task.acceptanceCriteria.length),
+    criteria: criteriaProgress(task, state.stage, input.verificationRecord),
     ...(taskAgentName(activeAgentRuns, taskId) === undefined
       ? {}
       : { agent: taskAgentName(activeAgentRuns, taskId) }),
@@ -703,9 +710,10 @@ export function projectDashboardState(
     0
   )
   const completedTasks = completedTaskCount(state, tasks)
-  const criteriaCompleted = tasks
-    .slice(0, completedTasks)
-    .reduce((total, task) => total + task.acceptanceCriteria.length, 0)
+  const activeTask = currentTask(input, state, tasks, nowMs)
+  const reportedTasks = activeTask ? tasks.slice(0, completedTasks) : tasks
+  const criteriaCompleted = reportedPasses(input.events, reportedTasks) +
+    (activeTask?.criteria.passed ?? 0)
   const taskProgress = progress(completedTasks, tasks.length)
   const epic: EpicDashboardState = {
     id: state.epicId,
@@ -742,6 +750,6 @@ export function projectDashboardState(
       input.boundary.recoveryDiagnostics,
       input.verificationRecord
     ),
-    currentTask: currentTask(input, state, tasks, nowMs),
+    currentTask: activeTask,
   }
 }

@@ -34,7 +34,10 @@ export async function loadActiveDashboardState(
     await recoverInterruptedAgentRuns(domain, now, nowMs, liveRuns)
   }
 
-  const verificationRecord = boundary.stage === 'awaiting_task_review' && domain.lastVerificationReportPath
+  const showVerification = boundary.stage === 'verifying_acceptance' ||
+    boundary.stage === 'finalizing_report' ||
+    (boundary.stage === 'awaiting_task_review' && domain.lastVerificationReportPath)
+  const verificationRecord = showVerification
     ? await new VerificationStore(taskVerificationPath(domain), { now: () => now, nowMs: () => nowMs }).read()
     : undefined
   return DashboardState.fromRun({

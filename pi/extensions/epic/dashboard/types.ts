@@ -92,6 +92,13 @@ export interface TaskDiffDashboardState {
   readonly hasWarning?: boolean
 }
 
+export interface CriteriaProgress {
+  readonly passed: number
+  readonly failed: number
+  readonly inconclusive: number
+  readonly total: number
+}
+
 export interface CurrentTaskDashboardState {
   readonly id: string
   readonly index: number
@@ -104,7 +111,7 @@ export interface CurrentTaskDashboardState {
     readonly current: number
     readonly max?: number
   }
-  readonly criteria: ProgressMetric
+  readonly criteria: CriteriaProgress
   readonly agent?: string
   readonly diff?: TaskDiffDashboardState
 }
