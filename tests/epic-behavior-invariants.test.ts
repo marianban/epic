@@ -6,7 +6,8 @@ import test from 'node:test'
 import { normalizeFallowDelta } from '../pi/extensions/epic/checks.ts'
 import { slashCommand, EPIC_COMMANDS } from '../pi/extensions/epic/commands.ts'
 import { parseEpicDomainState } from '../pi/extensions/epic/domain-validation.ts'
-import { AgentOutputCollector, parseTaskDecomposition } from '../pi/extensions/epic/agents.ts'
+import { taskPlanContract } from '../pi/extensions/epic/task-plan-submission.ts'
+import { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
 import { formatEscalationMessage } from '../pi/extensions/epic/epic.ts'
 import { validateTaskExecutionResult } from '../pi/extensions/epic/machines/epic-machine.ts'
 import {
@@ -164,40 +165,129 @@ test('agent output collector captures Pi identity and rejects identity changes',
   assert.equal(result.model, 'model-a')
 
   const inconsistent = new AgentOutputCollector()
-  inconsistent.append(Buffer.from('{"type":"message_end","message":{"role":"assistant","provider":"openai","model":"model-a","content":[]}}\n'))
-  assert.throws(() => inconsistent.append(Buffer.from('{"type":"message_end","message":{"role":"assistant","provider":"openai","model":"model-b","content":[]}}\n')), /inconsistent model identity/)
+  inconsistent.append(
+    Buffer.from(
+      '{"type":"message_end","message":{"role":"assistant","provider":"openai","model":"model-a","content":[]}}\n'
+    )
+  )
+  assert.throws(
+    () =>
+      inconsistent.append(
+        Buffer.from(
+          '{"type":"message_end","message":{"role":"assistant","provider":"openai","model":"model-b","content":[]}}\n'
+        )
+      ),
+    /inconsistent model identity/
+  )
 })
 
-test('task decomposition parser requires independently reviewable task fields', () => {
-  assert.throws(() => parseTaskDecomposition(JSON.stringify([{ id: 'T1' }])), /Task Planner returned no implementation tasks/)
-  assert.throws(() => parseTaskDecomposition('not-json'), /task-planner returned invalid JSON/)
+const taskContract = taskPlanContract({
+  availableChecks: [],
+  finalAvailableChecks: [],
+  maxSubmissions: 3,
+})
+test('task decomposition requires a nonempty manifest', () => {
+  for (const value of [[], { tasks: [] }, 'not-json'])
+    assert.throws(() => taskContract.validate(value))
 })
 
 test('escalation formatting retains the durable failure reason', () => {
-  assert.equal(formatEscalationMessage({ domain: { ...domain('/repo'), failureReason: 'task failed' }, boundary: { stage: 'escalating', wait: 'awaiting-human' } }, 'resume'), 'task failed resume')
-  assert.equal(formatEscalationMessage({ domain: domain('/repo'), boundary: { stage: 'escalating', wait: 'awaiting-human', failureDiagnostics: { reason: 'child task failed', repairs: { fast: 0, full: 0, semantic: 1 } } } }, 'resume'), 'child task failed resume')
+  assert.equal(
+    formatEscalationMessage(
+      {
+        domain: { ...domain('/repo'), failureReason: 'task failed' },
+        boundary: { stage: 'escalating', wait: 'awaiting-human' },
+      },
+      'resume'
+    ),
+    'task failed resume'
+  )
+  assert.equal(
+    formatEscalationMessage(
+      {
+        domain: domain('/repo'),
+        boundary: {
+          stage: 'escalating',
+          wait: 'awaiting-human',
+          failureDiagnostics: {
+            reason: 'child task failed',
+            repairs: { fast: 0, full: 0, semantic: 1 },
+          },
+        },
+      },
+      'resume'
+    ),
+    'child task failed resume'
+  )
 })
 
 test('task completion validation rejects malformed domains and repair counters before parent use', () => {
-  const valid = { kind: 'completed' as const, domain: domain('/repo'), repairs: { fast: 0, full: 0, semantic: 0 } }
+  const valid = {
+    kind: 'completed' as const,
+    domain: domain('/repo'),
+    repairs: { fast: 0, full: 0, semantic: 0 },
+  }
   assert.equal(validateTaskExecutionResult(valid).kind, 'completed')
-  assert.throws(() => validateTaskExecutionResult({ ...valid, domain: {} }), /invalid epicId/)
-  assert.throws(() => validateTaskExecutionResult({ ...valid, repairs: { fast: '0', full: 0, semantic: 0 } }), /repair attempts/)
-  assert.throws(() => validateTaskExecutionResult({ ...valid, kind: 'escalated' }), /failure reason/)
+  assert.throws(
+    () => validateTaskExecutionResult({ ...valid, domain: {} }),
+    /invalid epicId/
+  )
+  assert.throws(
+    () =>
+      validateTaskExecutionResult({
+        ...valid,
+        repairs: { fast: '0', full: 0, semantic: 0 },
+      }),
+    /repair attempts/
+  )
+  assert.throws(
+    () => validateTaskExecutionResult({ ...valid, kind: 'escalated' }),
+    /failure reason/
+  )
 })
 
 test('persisted envelope parser rejects extra fields, identity mismatches, and incomplete domains', () => {
   const state = domain('/repo')
-  const envelope = { schemaVersion: 14 as const, machineVersion: 15 as const, epicId: 'run', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', snapshot: { value: 'idle', context: { state } } }
+  const envelope = {
+    schemaVersion: 14 as const,
+    machineVersion: 15 as const,
+    epicId: 'run',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    snapshot: { value: 'idle', context: { state } },
+  }
   assert.equal(parsePersistedEpicEnvelope(envelope).epicId, 'run')
-  assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, legacyDomain: state }), /unsupported fields/)
-  assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, epicId: 'other' }), /does not match/)
-  assert.throws(() => parsePersistedEpicEnvelope({ ...envelope, snapshot: { value: 'idle', context: { state: { epicId: 'run' } } } }), /invalid epic/)
+  assert.throws(
+    () => parsePersistedEpicEnvelope({ ...envelope, legacyDomain: state }),
+    /unsupported fields/
+  )
+  assert.throws(
+    () => parsePersistedEpicEnvelope({ ...envelope, epicId: 'other' }),
+    /does not match/
+  )
+  assert.throws(
+    () =>
+      parsePersistedEpicEnvelope({
+        ...envelope,
+        snapshot: { value: 'idle', context: { state: { epicId: 'run' } } },
+      }),
+    /invalid epic/
+  )
 })
 
 test('repair projection accepts only exact non-negative integer counters', () => {
-  assert.deepEqual(parseRepairAttempts({ fast: 0, full: 1, semantic: 2 }), { fast: 0, full: 1, semantic: 2 })
-  for (const repairs of [{}, { fast: 0, full: 1 }, { fast: -1, full: 0, semantic: 0 }, { fast: 1.5, full: 0, semantic: 0 }, { fast: '0', full: 0, semantic: 0 }])
+  assert.deepEqual(parseRepairAttempts({ fast: 0, full: 1, semantic: 2 }), {
+    fast: 0,
+    full: 1,
+    semantic: 2,
+  })
+  for (const repairs of [
+    {},
+    { fast: 0, full: 1 },
+    { fast: -1, full: 0, semantic: 0 },
+    { fast: 1.5, full: 0, semantic: 0 },
+    { fast: '0', full: 0, semantic: 0 },
+  ])
     assert.throws(() => parseRepairAttempts(repairs))
 })
 
@@ -297,14 +387,46 @@ test('agent output collector ignores malformed JSONL safely', () => {
   assert.equal(collector.finish().output, '')
 })
 
-test('task parser rejects duplicated required checks', () => {
-  const task = { id: 'T1', title: 'T', objective: 'O', files: { context: [], expectedChanges: [] }, implementation: [], acceptanceCriteria: ['done'], verification: [], manualReviewSteps: ['review'], requiredChecks: ['test', 'test'], deferredChecks: [], reason: 'needed' }
-  assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [task] })), /duplicate required checks/)
+test('task submission rejects duplicated required checks', () => {
+  const task = {
+    id: 'T1',
+    title: 'T',
+    objective: 'O',
+    files: { context: [], expectedChanges: [] },
+    implementation: ['Implement'],
+    risks: [],
+    acceptanceCriteria: ['done'],
+    verification: [],
+    manualReviewSteps: ['review'],
+    requiredChecks: ['test', 'test'],
+    deferredChecks: [],
+    reason: 'needed',
+  }
+  assert.throws(
+    () => taskContract.validate({ tasks: [task] }),
+    /duplicate required checks/
+  )
 })
 
-test('task parser rejects checks that are both required and deferred', () => {
-  const task = { id: 'T1', title: 'T', objective: 'O', files: { context: [], expectedChanges: [] }, implementation: [], acceptanceCriteria: ['done'], verification: [], manualReviewSteps: ['review'], requiredChecks: ['test'], deferredChecks: ['test'], reason: 'needed' }
-  assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [task] })), /cannot require and defer/)
+test('task submission rejects checks that are both required and deferred', () => {
+  const task = {
+    id: 'T1',
+    title: 'T',
+    objective: 'O',
+    files: { context: [], expectedChanges: [] },
+    implementation: ['Implement'],
+    risks: [],
+    acceptanceCriteria: ['done'],
+    verification: [],
+    manualReviewSteps: ['review'],
+    requiredChecks: ['test'],
+    deferredChecks: ['test'],
+    reason: 'needed',
+  }
+  assert.throws(
+    () => taskContract.validate({ tasks: [task] }),
+    /cannot require and defer/
+  )
 })
 
 test('package installation prefers pnpm then yarn lockfiles', async () => {
@@ -323,41 +445,124 @@ test('duration formatter rejects negative and non-finite values', () => {
 })
 
 test('domain parser preserves optional durable fields', () => {
-  const result = parseEpicDomainState({ ...domain('/repo'), scoutReportPath: '/repo/report', approvedPlanHash: 'hash', failureReason: 'failed' }, 'test')
+  const result = parseEpicDomainState(
+    {
+      ...domain('/repo'),
+      scoutReportPath: '/repo/report',
+      approvedPlanHash: 'hash',
+      failureReason: 'failed',
+    },
+    'test'
+  )
   assert.equal(result.failureReason, 'failed')
 })
 
 test('domain parser rejects invalid optional scalar fields', () => {
-  assert.throws(() => parseEpicDomainState({ ...domain('/repo'), planApprovedAt: 1 }, 'test'), /planApprovedAt/)
+  assert.throws(
+    () =>
+      parseEpicDomainState({ ...domain('/repo'), planApprovedAt: 1 }, 'test'),
+    /planApprovedAt/
+  )
 })
 
 test('repair parser rejects unsupported counter keys', () => {
-  assert.throws(() => parseRepairAttempts({ fast: 0, full: 0, semantic: 0, other: 1 }), /unsupported/)
+  assert.throws(
+    () => parseRepairAttempts({ fast: 0, full: 0, semantic: 0, other: 1 }),
+    /unsupported/
+  )
 })
 
 test('Fallow JSON output preserves explicit introduced and resolved groups', () => {
-  const result = normalizeFallowDelta(JSON.stringify({ introduced: ['new'], preExisting: ['old'], resolved: ['gone'] }))
-  assert.deepEqual([result.introduced.length, result.preExisting.length, result.resolved.length], [1, 1, 1])
+  const result = normalizeFallowDelta(
+    JSON.stringify({
+      introduced: ['new'],
+      preExisting: ['old'],
+      resolved: ['gone'],
+    })
+  )
+  assert.deepEqual(
+    [
+      result.introduced.length,
+      result.preExisting.length,
+      result.resolved.length,
+    ],
+    [1, 1, 1]
+  )
 })
 
 test('plan validation reports broad-scope language as a warning', () => {
-  assert.equal(validatePlanCompleteness('refactor as needed').warnings.length, 1)
+  assert.equal(
+    validatePlanCompleteness('refactor as needed').warnings.length,
+    1
+  )
 })
 
-test('task parser requires acceptance criteria and manual review steps', () => {
-  const task = { id: 'T1', title: 'T', objective: 'O', files: { context: [], expectedChanges: [] }, implementation: [], acceptanceCriteria: [], verification: [], manualReviewSteps: [], requiredChecks: [], deferredChecks: [], reason: 'needed' }
-  assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [task] })), /acceptance criteria and manual review/)
+test('task submission requires acceptance criteria and manual review steps', () => {
+  const task = {
+    id: 'T1',
+    title: 'T',
+    objective: 'O',
+    files: { context: [], expectedChanges: [] },
+    implementation: ['Implement'],
+    risks: [],
+    acceptanceCriteria: [],
+    verification: [],
+    manualReviewSteps: [],
+    requiredChecks: [],
+    deferredChecks: [],
+    reason: 'needed',
+  }
+  assert.throws(
+    () => taskContract.validate({ tasks: [task] }),
+    /acceptanceCriteria/
+  )
 })
 
-test('task parser rejects the legacy scope shape', () => {
-  const task = { id: 'T1', title: 'T', objective: 'O', scope: { read: [], modify: [], create: [], delete: [] }, implementation: [], acceptanceCriteria: ['done'], verification: [], manualReviewSteps: ['review'], requiredChecks: [], deferredChecks: [], reason: 'needed' }
-  assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [task] })), /invalid task/)
+test('task submission rejects the legacy scope shape', () => {
+  const task = {
+    id: 'T1',
+    title: 'T',
+    objective: 'O',
+    scope: { read: [], modify: [], create: [], delete: [] },
+    implementation: ['Implement'],
+    risks: [],
+    acceptanceCriteria: ['done'],
+    verification: [],
+    manualReviewSteps: ['review'],
+    requiredChecks: [],
+    deferredChecks: [],
+    reason: 'needed',
+  }
+  assert.throws(() => taskContract.validate({ tasks: [task] }), /files/)
 })
 
-test('task parser requires string arrays for advisory file metadata', () => {
-  const task = { id: 'T1', title: 'T', objective: 'O', implementation: [], acceptanceCriteria: ['done'], verification: [], manualReviewSteps: ['review'], requiredChecks: [], deferredChecks: [], reason: 'needed' }
-  assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [task] })), /invalid task/)
-  assert.throws(() => parseTaskDecomposition(JSON.stringify({ tasks: [{ ...task, files: { context: ['src/main.ts'], expectedChanges: [1] } }] })), /invalid task/)
+test('task submission requires string arrays for advisory file metadata', () => {
+  const task = {
+    id: 'T1',
+    title: 'T',
+    objective: 'O',
+    implementation: ['Implement'],
+    risks: [],
+    acceptanceCriteria: ['done'],
+    verification: [],
+    manualReviewSteps: ['review'],
+    requiredChecks: [],
+    deferredChecks: [],
+    reason: 'needed',
+  }
+  assert.throws(() => taskContract.validate({ tasks: [task] }), /files/)
+  assert.throws(
+    () =>
+      taskContract.validate({
+        tasks: [
+          {
+            ...task,
+            files: { context: ['src/main.ts'], expectedChanges: [1] },
+          },
+        ],
+      }),
+    /files/
+  )
 })
 
 test('finishing an agent run removes it from active activity', () => {

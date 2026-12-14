@@ -1,0 +1,321 @@
+import { draftPlan } from './plan-fixture.ts'
+import { renderPlan } from '../pi/extensions/epic/plan-renderer.ts'
+import { validatePlanCompleteness } from '../pi/extensions/epic/plan-review.ts'
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
+import {
+  resolveSubmission,
+  type SubmissionContext,
+} from '../pi/extensions/epic/submission-invocation.ts'
+import { registerSubmissionTool } from '../pi/extensions/epic/submission-tools.ts'
+import { runSubmissionTool } from './submission-tool-fixture.ts'
+import type { TestContext } from 'node:test'
+
+function run(
+  t: TestContext,
+  submission: SubmissionContext,
+  script: Record<string, unknown>[][]
+) {
+  const contract = resolveSubmission(submission)
+  return runSubmissionTool(
+    t,
+    script,
+    contract.toolName,
+    (pi) => registerSubmissionTool(pi, contract),
+    new AgentOutputCollector({ submission })
+  )
+}
+const review = {
+  passed: true,
+  summary: 'Checks passed',
+  acceptanceCriteria: [],
+  findings: [],
+  reconciliation: [],
+}
+const context = { findings: [], targetId: undefined }
+test('semantic review rejects invalid verdicts and stops the batch on success', async (t) => {
+  const result = await run(t, { kind: 'review', context }, [
+    [{ ...review, passed: false }],
+    [review, review],
+  ])
+  assert.equal(result.requests, 2)
+  assert.match(result.errors[0], /remainingCorrections/)
+  assert.deepEqual(result.output.submission, { kind: 'review', value: review })
+  assert.equal(result.output.failureReason, undefined)
+})
+test('browser evidence rejects unknown or duplicate IDs and accepts incomplete inspection', async (t) => {
+  const assessment = {
+    result: review,
+    inspectedObligationIds: [],
+    limitations: ['Image unavailable'],
+  }
+  const result = await run(
+    t,
+    { kind: 'browser_evidence_review', context, ids: ['a'] },
+    [
+      [{ ...assessment, inspectedObligationIds: ['b'] }],
+      [{ ...assessment, inspectedObligationIds: ['a', 'a'] }],
+      [assessment],
+    ]
+  )
+  assert.equal(result.errors.length, 2)
+  assert.deepEqual(result.output.submission?.value, assessment)
+})
+test('review requires the expected tool and acknowledgement', () => {
+  const collector = () =>
+    new AgentOutputCollector({ submission: { kind: 'review', context } })
+  const start = {
+    type: 'tool_execution_start',
+    toolName: 'submit_review',
+    toolCallId: '1',
+    args: review,
+  }
+  const line = (event: unknown) => Buffer.from(JSON.stringify(event) + '\n')
+  const c = collector()
+  c.append(
+    line({
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: JSON.stringify(review) }],
+      },
+    })
+  )
+  assert.match(c.finish().failureReason ?? '', /submit_review/)
+  assert.throws(
+    () =>
+      collector().append(
+        line({ ...start, toolName: 'submit_browser_evidence_review' })
+      ),
+    /Unexpected/
+  )
+  const session = collector()
+  session.append(line(start))
+  assert.throws(
+    () => session.append(line({ ...start, toolCallId: '2' })),
+    /concurrent/
+  )
+  assert.throws(
+    () =>
+      session.append(
+        line({
+          ...start,
+          type: 'tool_execution_end',
+          isError: false,
+          result: { details: { kind: 'submit_plan' } },
+        })
+      ),
+    /acknowledgement/
+  )
+})
+
+const draft = {
+  kind: 'plan',
+  mode: 'draft',
+  scoutRound: 1,
+  maxScoutRounds: 2,
+} as const
+const ready = { status: 'ready', plan: draftPlan }
+const request = {
+  status: 'needs_more_context',
+  questions: [
+    { question: 'Where is metadata stored?', reason: 'Identify the owner.' },
+  ],
+}
+test('Pi corrects malformed plan outcomes and accepts focused questions within the round limit', async (t) => {
+  const result = await run(t, draft, [
+    [{ status: 'ready', plan: {} }],
+    [{ status: 'needs_more_context', questions: [] }],
+    [request],
+  ])
+  assert.equal(result.errors.length, 2)
+  assert.deepEqual(result.output.submission?.value, request)
+  const last = resolveSubmission({ ...draft, scoutRound: 2 })
+  assert.throws(() => last.validate(request))
+  assert.throws(() => last.validate('# Implementation Plan'))
+  assert.deepEqual(last.validate(ready), ready)
+})
+test('plan verification preserves shell continuations in fenced list items', () => {
+  const markdown = renderPlan({
+    ...draftPlan,
+    verification: ['npm test', 'npm run \\' + '\n  lint'],
+  })
+  assert.ok(
+    markdown.includes(
+      [
+        '## Verification',
+        '',
+        '- `npm test`',
+        '- ```sh',
+        '  npm run \\',
+        '    lint',
+        '  ```',
+      ].join('\n')
+    )
+  )
+  assert.ok(validatePlanCompleteness(markdown).valid)
+})
+
+test('Pi accepts ready plans and requires revisions to address human instructions', async (t) => {
+  const result = await run(t, draft, [[ready]])
+  assert.deepEqual(result.output.submission?.value, ready)
+  const markdown = renderPlan(draftPlan)
+  assert.ok(validatePlanCompleteness(markdown).valid)
+  assert.match(markdown, /1\. Add package.json/)
+  const revision = resolveSubmission({
+    kind: 'plan',
+    mode: 'revision',
+    current: markdown + '\nR: Document ownership',
+  })
+  assert.throws(() => revision.validate(request))
+  assert.throws(() => revision.validate(ready), /review instruction/)
+  assert.doesNotThrow(() =>
+    revision.validate({
+      ...ready,
+      plan: {
+        ...draftPlan,
+        revisionLog: ['Initial draft', 'Document ownership'],
+      },
+    })
+  )
+})
+test('Scout corrects malformed report fields and reversed excerpt ranges', async (t) => {
+  const report = {
+    epicSummary: 'Metadata',
+    relevantFiles: [],
+    codeExcerpts: [],
+    callPaths: [],
+    dataFlow: [],
+    existingPatterns: [],
+    tests: [],
+    verificationCommands: [],
+    architectureConstraints: [],
+    risks: [],
+    uncertainties: [],
+  }
+  const excerpt = {
+    path: 'a',
+    startLine: 2,
+    endLine: 1,
+    reason: 'Relevant',
+    content: 'text',
+  }
+  const result = await run(t, { kind: 'scout_report' }, [
+    [{ ...report, risks: [42] }],
+    [{ ...report, codeExcerpts: [excerpt] }],
+    [report],
+  ])
+  assert.equal(result.errors.length, 2)
+  assert.deepEqual(result.output.submission?.value, report)
+})
+test('review contracts enforce safe paths, nested verdicts and reconciliation before ID assignment', () => {
+  const finding = {
+    id: 'new:1',
+    category: 'bug',
+    severity: 'major',
+    message: 'Missing metadata',
+    failureScenario: 'Build fails',
+    requiredFix: 'Add metadata',
+    affectedPaths: ['package.json'],
+    repairPaths: ['package.json'],
+  }
+  const invalid = {
+    ...review,
+    passed: false,
+    findings: [{ ...finding, repairPaths: ['../escape'] }],
+  }
+  const semantic = resolveSubmission({ kind: 'review', context })
+  assert.throws(() => semantic.validate(invalid), /unsafe/)
+  const evidence = resolveSubmission({
+    kind: 'browser_evidence_review',
+    context,
+    ids: [],
+  })
+  assert.throws(
+    () =>
+      evidence.validate({
+        result: invalid,
+        limitations: [],
+        inspectedObligationIds: [],
+      }),
+    /unsafe/
+  )
+  const open = {
+    id: 'stable',
+    feedback: { ...finding, id: 'stable', severity: 'major' as const },
+    status: 'open' as const,
+    originatingReviewId: 'r',
+    latestReviewId: 'r',
+  }
+  const focused = resolveSubmission({
+    kind: 'review',
+    context: { findings: [open], targetId: 'stable' },
+  })
+  assert.throws(() => focused.validate(review), /disposition/)
+  assert.throws(
+    () =>
+      focused.validate({
+        ...review,
+        reconciliation: [
+          { id: 'stable', disposition: 'not_assessed', reason: 'Skipped' },
+        ],
+      }),
+    /Focused/
+  )
+  const value = { ...review, passed: false, findings: [finding] }
+  assert.deepEqual(semantic.validate(value), value)
+  assert.equal(finding.id, 'new:1')
+})
+
+test('task policy issues identify the exact check and duplicate task IDs', () => {
+  const contract = resolveSubmission({
+    kind: 'task_plan',
+    availableChecks: [],
+    finalAvailableChecks: ['tests'],
+    maxSubmissions: 2,
+  })
+  const task = {
+    id: 'a',
+    title: 'Metadata',
+    objective: 'Add metadata',
+    files: { context: [], expectedChanges: [] },
+    implementation: ['Add package.json'],
+    acceptanceCriteria: ['Metadata exists'],
+    manualReviewSteps: ['Inspect metadata'],
+    verification: [],
+    risks: [],
+    requiredChecks: [],
+    deferredChecks: ['tests'],
+    reason: 'Tests require setup',
+  }
+  assert.doesNotThrow(() => contract.validate({ tasks: [task] }))
+  assert.throws(
+    () => contract.validate({ tasks: [task, task] }),
+    /Duplicate task ID/
+  )
+  assert.throws(
+    () =>
+      contract.validate({ tasks: [{ ...task, requiredChecks: ['unknown'] }] }),
+    /tasks\[0\]\.requiredChecks\[0\]/
+  )
+})
+
+test('provider failures take precedence over a missing submission', () => {
+  const collector = new AgentOutputCollector({ submission: draft })
+  collector.append(
+    Buffer.from(
+      JSON.stringify({
+        type: 'message_end',
+        message: {
+          role: 'assistant',
+          content: [],
+          stopReason: 'error',
+          errorMessage: 'provider unavailable',
+        },
+      })
+    )
+  )
+  assert.equal(collector.finish().failureReason, 'provider unavailable')
+})

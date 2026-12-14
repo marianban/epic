@@ -341,11 +341,6 @@ export interface ScoutReport {
   uncertainties: { question: string; importance: string }[]
 }
 
-export interface PlannerContextRequest {
-  status: 'needs_more_context'
-  questions: { question: string; reason: string }[]
-}
-
 export interface FindingDisposition {
   id: string
   disposition: 'open' | 'resolved' | 'superseded' | 'not_assessed'

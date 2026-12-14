@@ -114,31 +114,21 @@ export function reviewerTask(
   })
 }
 
-export interface TaskPlannerRepairContext {
-  previousOutput: string
-  errors: string[]
-  repairAttempt: number
-  maxRepairAttempts: number
-}
-
 export function taskPlannerTask(
   state: EpicDomainState,
   plan: string,
   availableChecks: readonly string[],
-  repair?: TaskPlannerRepairContext
+  finalAvailableChecks: readonly string[]
 ): string {
   return renderPrompt('task-planner', {
     epic: state.epic,
     approvedPlan: plan,
-    availableChecks: availableChecks.length ? availableChecks.join(', ') : '(none)',
-    attemptSection: repair
-      ? renderPrompt('sections/task-planner-repair', {
-          repairAttempt: String(repair.repairAttempt),
-          maxRepairAttempts: String(repair.maxRepairAttempts),
-          validationErrors: repair.errors.map((error) => `- ${error}`).join('\n'),
-          previousOutput: repair.previousOutput,
-        })
-      : renderPrompt('sections/task-planner-initial', {}),
+    availableChecks: availableChecks.length
+      ? availableChecks.join(', ')
+      : '(none)',
+    finalAvailableChecks: finalAvailableChecks.length
+      ? finalAvailableChecks.join(', ')
+      : '(none)',
   })
 }
 

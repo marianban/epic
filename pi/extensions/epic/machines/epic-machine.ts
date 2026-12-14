@@ -1,6 +1,6 @@
+import type { PlannerResult } from '../plan-submission.ts'
 import { assign, fromPromise, sendTo, setup } from 'xstate'
 import type {
-  PlannerContextRequest,
   ScoutReport,
   EpicDomainState,
   TaskFailureDiagnostics,
@@ -79,7 +79,7 @@ export function createEpicMachine(services: EpicServices) {
     { state: EpicDomainState; questions?: string[] }
   >(({ input }) => services.scout(input.state, input.questions))
   const plan = fromPromise<
-    { state: EpicDomainState; result: string | PlannerContextRequest },
+    { state: EpicDomainState; result: PlannerResult },
     { state: EpicDomainState; report: ScoutReport }
   >(({ input }) => services.plan(input.state, input.report))
   const planReview = fromPromise<
@@ -179,7 +179,7 @@ export function createEpicMachine(services: EpicServices) {
               },
               onDone: [
                 {
-                  guard: ({ event }) => typeof event.output.result === 'string',
+                  guard: ({ event }) => event.output.result.status === 'ready',
                   target: 'awaitingReview',
                   actions: assign({
                     state: ({ event }) => event.output.state,
@@ -189,18 +189,23 @@ export function createEpicMachine(services: EpicServices) {
                   target: 'scouting',
                   actions: assign({
                     state: ({ event }) => event.output.state,
-                    focusedQuestions: ({ event }) =>
-                      (
-                        (event.output.result as PlannerContextRequest)
-                          .questions ?? []
-                      ).map(
-                        (q: { question: string; reason: string }) =>
-                          `${q.question} (${q.reason})`
-                      ),
+                    focusedQuestions: ({ event }) => {
+                      const result = event.output.result
+                      if (result.status !== 'needs_more_context')
+                        throw new Error('Expected focused Scout questions.')
+                      return result.questions.map(
+                        (q) => `${q.question} (${q.reason})`
+                      )
+                    },
                   }),
                 },
               ],
-              onError: { target: '#epic.recovering', actions: assign({ recovery: ({ event }) => recovery('plan', event.error) }) },
+              onError: {
+                target: '#epic.recovering',
+                actions: assign({
+                  recovery: ({ event }) => recovery('plan', event.error),
+                }),
+              },
             },
           },
           awaitingReview: {

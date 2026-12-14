@@ -1,0 +1,163 @@
+import type { Schema } from '@earendil-works/pi-schema'
+import {
+  PlanValidationError,
+  type PlanValidationIssue,
+} from './plan-validation-error.ts'
+
+export interface SubmissionContract<T> {
+  toolName: string
+  description: string
+  schema: Schema
+  constrainedSampling: false | { type: 'json_schema'; strict: 'prefer' }
+  maxSubmissions: number
+  validate(value: unknown): T
+  acknowledgement(value: T): Record<string, unknown>
+}
+export interface SubmissionAttempt {
+  callId: string
+  issues: PlanValidationIssue[]
+  accepted: boolean
+}
+function issues(error: unknown): PlanValidationIssue[] {
+  return error instanceof PlanValidationError
+    ? error.issues
+    : [
+        {
+          path: '$',
+          code: 'invalid_submission',
+          message: error instanceof Error ? error.message : String(error),
+        },
+      ]
+}
+
+/** Both Pi and the parent independently validate the original, uncoerced call. */
+export class SubmissionSession<T> {
+  readonly contract: SubmissionContract<T>
+  private pending?: { id: string; args: unknown }
+  private readonly seen = new Set<string>()
+  readonly submissions: SubmissionAttempt[] = []
+  value?: T
+  constructor(contract: SubmissionContract<T>) {
+    this.contract = contract
+    if (
+      contract.maxSubmissions !== Infinity &&
+      (!Number.isSafeInteger(contract.maxSubmissions) ||
+        contract.maxSubmissions < 1)
+    )
+      throw new Error('Invalid submission allowance.')
+  }
+  get exhausted() {
+    return (
+      !this.value && this.submissions.length >= this.contract.maxSubmissions
+    )
+  }
+  get terminal() {
+    return !!this.value || this.exhausted
+  }
+  validate(value: unknown) {
+    try {
+      return this.contract.validate(value)
+    } catch (error) {
+      const errors = issues(error)
+      const remaining =
+        this.contract.maxSubmissions - this.submissions.length - 1
+      throw new Error(
+        JSON.stringify({
+          issues: errors,
+          remainingCorrections: Number.isFinite(remaining) ? remaining : null,
+        }) + (error instanceof PlanValidationError ? '\n' + error.message : ''),
+        { cause: error }
+      )
+    }
+  }
+  validateCall(id: string) {
+    if (this.pending?.id !== id)
+      throw new Error('Submission has no matching call.')
+    return this.validate(this.pending.args)
+  }
+  observe(event: Record<string, unknown>): SubmissionAttempt | undefined {
+    if (
+      event.type !== 'tool_execution_start' &&
+      event.type !== 'tool_execution_end'
+    )
+      return
+    if (event.toolName !== this.contract.toolName) {
+      if (
+        typeof event.toolName === 'string' &&
+        event.toolName.startsWith('submit_')
+      )
+        throw new Error('Unexpected submission tool ' + event.toolName)
+      return
+    }
+    const id = event.toolCallId
+    if (typeof id !== 'string' || !id || this.terminal)
+      throw new Error('Invalid or post-terminal submission.')
+    if (event.type === 'tool_execution_start') {
+      if (this.pending || this.seen.has(id))
+        throw new Error('Duplicate or concurrent submission.')
+      this.seen.add(id)
+      this.pending = { id, args: structuredClone(event.args) }
+      return
+    }
+    if (this.pending?.id !== id)
+      throw new Error('Submission result has no matching call.')
+    const { args } = this.pending
+    this.pending = undefined
+    let errors: PlanValidationIssue[] = []
+    if (event.isError === true) {
+      try {
+        this.contract.validate(args)
+        errors = [
+          {
+            path: '$',
+            code: 'submission_error',
+            message: 'Tool execution failed.',
+          },
+        ]
+      } catch (error) {
+        errors = issues(error)
+      }
+    } else {
+      const value = this.contract.validate(args)
+      const result = event.result
+      const details =
+        result &&
+        typeof result === 'object' &&
+        'details' in result &&
+        result.details
+      if (event.isError !== false || !details || typeof details !== 'object')
+        throw new Error('Invalid submission acknowledgement.')
+      for (const [key, expected] of Object.entries(
+        this.contract.acknowledgement(value)
+      )) {
+        if (
+          JSON.stringify(Reflect.get(details, key)) !== JSON.stringify(expected)
+        )
+          throw new Error(
+            'Invalid submission acknowledgement. Result changed the submitted ' +
+              key +
+              '.'
+          )
+      }
+      this.value = value
+    }
+    const attempt = { callId: id, accepted: !!this.value, issues: errors }
+    this.submissions.push(attempt)
+    return attempt
+  }
+  finish() {
+    if (this.pending)
+      throw new Error('Submission ended before its tool result.')
+    if (!this.value)
+      return this.exhausted
+        ? this.contract.toolName +
+            ' exhausted corrections: ' +
+            this.submissions
+              .at(-1)
+              ?.issues.map((i) => i.message)
+              .join('; ')
+        : 'Agent finished without a successful ' +
+            this.contract.toolName +
+            ' call.'
+  }
+}

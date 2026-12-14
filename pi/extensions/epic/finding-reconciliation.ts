@@ -16,47 +16,94 @@ export function findingReviewInstructions(context: FindingReviewContext): string
   })
 }
 
-/** Pure transition: validate everything before assigning IDs or changing persisted state. */
-export function reconcileFindings(
-  registry: RegisteredFinding[], context: FindingReviewContext, value: unknown,
-  reviewId: string, createFindingId: () => string, allowLocalIds: boolean
-): { result: ReviewResult; findings: RegisteredFinding[] } {
+export function validateReconciliation(
+  registry: RegisteredFinding[],
+  context: FindingReviewContext,
+  value: unknown,
+  allowLocalIds: boolean
+) {
   const result = validateReviewResult(value)
-  const open = new Map(context.findings.map(f => [f.id, f]))
-  if (open.size !== context.findings.length || context.findings.some(f => f.status !== 'open'))
+  const open = new Map(context.findings.map((f) => [f.id, f]))
+  if (
+    open.size !== context.findings.length ||
+    context.findings.some((f) => f.status !== 'open')
+  )
     throw new Error('Invalid finding review context.')
-  const active = registry.filter(f => f.status === 'open')
+  const active = registry.filter((f) => f.status === 'open')
   if (JSON.stringify(active) !== JSON.stringify(context.findings))
     throw new Error('Stale finding review context.')
-  const feedback = new Map(result.findings.map(f => [f.id, f]))
-  if (feedback.size !== result.findings.length) throw new Error('Repeated finding ID.')
-  const dispositions = new Map(result.reconciliation.map(d => [d?.id, d]))
-  if (dispositions.size !== result.reconciliation.length || dispositions.size !== open.size)
-    throw new Error('Reconciliation requires exactly one disposition for every open finding.')
+  const feedback = new Map(result.findings.map((f) => [f.id, f]))
+  if (feedback.size !== result.findings.length)
+    throw new Error('Repeated finding ID.')
+  const dispositions = new Map(result.reconciliation.map((d) => [d?.id, d]))
+  if (
+    dispositions.size !== result.reconciliation.length ||
+    dispositions.size !== open.size
+  )
+    throw new Error(
+      'Reconciliation requires exactly one disposition for every open finding.'
+    )
   for (const [id, d] of dispositions) {
     if (!open.has(id)) throw new Error('Unknown finding disposition.')
     if ((d.disposition === 'open') !== feedback.has(id))
-      throw new Error('Only open dispositions may supply existing finding feedback.')
+      throw new Error(
+        'Only open dispositions may supply existing finding feedback.'
+      )
     if (id === context.targetId && d.disposition === 'not_assessed')
       throw new Error('Focused review must assess its semantic target.')
   }
-  if (context.targetId && !open.has(context.targetId)) throw new Error('Unknown semantic repair target.')
+  if (context.targetId && !open.has(context.targetId))
+    throw new Error('Unknown semantic repair target.')
   for (const id of feedback.keys()) {
-    if (!open.has(id) && (registry.some(f => f.id === id) || (allowLocalIds && !localId(id)) || (!allowLocalIds && localId(id))))
+    if (
+      !open.has(id) &&
+      (registry.some((f) => f.id === id) ||
+        (allowLocalIds && !localId(id)) ||
+        (!allowLocalIds && localId(id)))
+    )
       throw new Error('New finding requires a fresh response-local ID.')
   }
   for (const d of dispositions.values()) {
     if (d.disposition !== 'superseded') continue
     const canonical = d.canonicalId as string
-    if (canonical === d.id || !(feedback.has(canonical) || dispositions.get(canonical)?.disposition === 'not_assessed'))
-      throw new Error('Supersession must reference a canonical open finding, without cycles or chains.')
+    if (
+      canonical === d.id ||
+      !(
+        feedback.has(canonical) ||
+        dispositions.get(canonical)?.disposition === 'not_assessed'
+      )
+    )
+      throw new Error(
+        'Supersession must reference a canonical open finding, without cycles or chains.'
+      )
   }
+  return { result, open, feedback }
+}
+
+/** Pure transition: validate everything before assigning IDs or changing persisted state. */
+export function reconcileFindings(
+  registry: RegisteredFinding[],
+  context: FindingReviewContext,
+  value: unknown,
+  reviewId: string,
+  createFindingId: () => string,
+  allowLocalIds: boolean
+): { result: ReviewResult; findings: RegisteredFinding[] } {
+  const { result, open, feedback } = validateReconciliation(
+    registry,
+    context,
+    value,
+    allowLocalIds
+  )
   const mapping = new Map<string, string>()
-  const used = new Set(registry.map(f => f.id))
+  const used = new Set(registry.map((f) => f.id))
   for (const id of feedback.keys()) {
     if (open.has(id)) continue
     const assigned = allowLocalIds ? createFindingId() : id
-    if (!nonEmpty(assigned) || localId(assigned) || used.has(assigned)) throw new Error('Finding ID generator returned an invalid or repeated ID.')
+    if (!nonEmpty(assigned) || localId(assigned) || used.has(assigned))
+      throw new Error(
+        'Finding ID generator returned an invalid or repeated ID.'
+      )
     used.add(assigned)
     mapping.set(id, assigned)
   }

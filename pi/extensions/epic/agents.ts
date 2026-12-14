@@ -1,4 +1,14 @@
-import { ImplementerSubmission, implementerToolName } from './implementer-submission.ts'
+import {
+  submissionCollector,
+  type SubmissionOptions,
+  type SubmissionOutput,
+  type AttemptListener,
+} from './submission-collector.ts'
+import {
+  checkSubmissionRole,
+  resolveSubmission,
+} from './submission-invocation.ts'
+import { implementerToolName } from './implementer-submission.ts'
 import { packageSkillPrompt, type AgentSkills } from './package-skills.ts'
 import { AgentUsageCollector } from './agent-usage.ts'
 import { AgentRunFailure } from './agent-run-failure.ts'
@@ -9,22 +19,21 @@ import * as path from 'node:path'
 import { tmpdir } from 'node:os'
 import { StringDecoder } from 'node:string_decoder'
 import { fileURLToPath } from 'node:url'
-import type {
-  AgentProfile,
-  ImplementerResult,
-  AgentRole,
-  PlannerContextRequest,
-  EpicTask,
-} from './types.ts'
-import { createAgentRunStdoutLog, type AgentRunStdoutLog } from './agent-runs.ts'
+import type { AgentProfile, AgentRole } from './types.ts'
+import {
+  createAgentRunStdoutLog,
+  type AgentRunStdoutLog,
+} from './agent-runs.ts'
 import { redactSecrets } from './tools.ts'
 import { wrapSandboxedInvocation } from './execution-sandbox.ts'
 import { stripProtocolImageData } from './agent-image-log.ts'
-import { AcceptancePlanSession, validateAcceptancePlanContext, type AcceptancePlanContext, type AcceptancePlanOutcome, type OnPlanSubmission, type PlanSubmission } from './acceptance-plan-session.ts'
+import {
+  acceptancePlanToolName,
+  validateAcceptancePlanContext,
+  type OnPlanSubmission,
+} from './acceptance-plan-session.ts'
 
-export interface AgentRunResult {
-  implementation?: ImplementerResult
-  acceptancePlan?: AcceptancePlanOutcome
+export interface AgentRunResult extends SubmissionOutput {
   role: AgentRole
   exitCode: number
   output: string
@@ -35,10 +44,8 @@ export interface AgentRunResult {
   provider?: string
   model?: string
 }
-export interface AgentRunOptions {
+export interface AgentRunOptions extends SubmissionOptions {
   packageSkills?: AgentSkills
-  browserSmoke?: boolean
-  acceptancePlan?: AcceptancePlanContext
   onPlanSubmission?: OnPlanSubmission
   agentRunDirectory: string
   signal?: AbortSignal
@@ -94,8 +101,7 @@ function assistantIdentity(
   if (
     (provider !== undefined &&
       (typeof provider !== 'string' || provider.length === 0)) ||
-    (model !== undefined &&
-      (typeof model !== 'string' || model.length === 0))
+    (model !== undefined && (typeof model !== 'string' || model.length === 0))
   ) {
     throw new Error('Assistant message has invalid provider/model metadata.')
   }
@@ -105,7 +111,9 @@ function assistantIdentity(
   }
 }
 
-function assistantMessages(event: Record<string, unknown>): Record<string, unknown>[] {
+function assistantMessages(
+  event: Record<string, unknown>
+): Record<string, unknown>[] {
   if (event.type === 'message_end' && isRecord(event.message)) {
     return [event.message]
   }
@@ -115,9 +123,7 @@ function assistantMessages(event: Record<string, unknown>): Record<string, unkno
   return []
 }
 
-export interface AgentOutputSummary {
-  implementation?: ImplementerResult
-  acceptancePlan?: AcceptancePlanOutcome
+export interface AgentOutputSummary extends SubmissionOutput {
   output: string
   diagnosticTail: string
   failureReason?: string
@@ -147,18 +153,9 @@ function protocolFailureReason(
  * A filtered diagnostic stream is persisted by createAgentRunStdoutLog.
  */
 export class AgentOutputCollector {
-  private readonly implementation?: ImplementerSubmission
-  private readonly planning: AcceptancePlanSession | undefined
-  private readonly onSubmission: ((submission: PlanSubmission, attempt: number) => void) | undefined
-  constructor(
-    options?: Pick<AgentRunOptions, 'acceptancePlan' | 'browserSmoke'>,
-    onSubmission?: (submission: PlanSubmission, attempt: number) => void
-  ) {
-    if (options?.browserSmoke !== undefined)
-      this.implementation = new ImplementerSubmission(options.browserSmoke)
-    if (options?.acceptancePlan)
-      this.planning = new AcceptancePlanSession(options.acceptancePlan)
-    this.onSubmission = onSubmission
+  private readonly submissions: ReturnType<typeof submissionCollector>
+  constructor(options?: SubmissionOptions, onSubmission?: AttemptListener) {
+    this.submissions = submissionCollector(options, onSubmission)
   }
   private readonly decoder = new StringDecoder('utf8')
   private pendingLine = ''
@@ -179,16 +176,14 @@ export class AgentOutputCollector {
       this.processLine(this.pendingLine)
       this.pendingLine = ''
     }
-    this.planning?.finish()
-    if (this.implementation && !this.implementation.result)
-      this.failureReason ??= 'Implementer finished without a successful submit_implementation call.'
+    const failure = this.submissions?.finish()
+    this.failureReason ??= failure
     return this.snapshot()
   }
 
   snapshot(): AgentOutputSummary {
     return {
-      ...(this.implementation?.result ? { implementation: this.implementation.result } : {}),
-      ...(this.planning ? { acceptancePlan: this.planning.snapshot() } : {}),
+      ...this.submissions?.snapshot(),
       output: this.latestAssistantText,
       diagnosticTail: this.diagnosticTail,
       failureReason: this.failureReason,
@@ -217,7 +212,11 @@ export class AgentOutputCollector {
   }
 
   private processLine(line: string): void {
-    this.diagnosticTail = appendTail(this.diagnosticTail, `${stripProtocolImageData(line)}\n`, MAX_STDOUT_DIAGNOSTIC_CHARS)
+    this.diagnosticTail = appendTail(
+      this.diagnosticTail,
+      `${stripProtocolImageData(line)}\n`,
+      MAX_STDOUT_DIAGNOSTIC_CHARS
+    )
     if (!line.trim()) return
     let event: unknown
     try {
@@ -230,19 +229,17 @@ export class AgentOutputCollector {
     // produces only tool calls and has no assistant text to clear it below.
     if (event.type === 'auto_retry_end' && event.success === true)
       this.failureReason = undefined
-    this.implementation?.observe(event)
-    if (this.planning) {
-      const before = this.planning.snapshot().submissions.length
-      this.planning.observe(event)
-      const submissions = this.planning.snapshot().submissions
-      if (submissions.length > before) this.onSubmission?.(submissions[before], submissions.length)
-    }
+    this.submissions?.observe(event)
 
     // The local submission tool aborts after acceptance or exhaustion to stop
     // the rest of a batch. Its final aborted response is not a provider failure.
-    const intentionalSubmissionAbort = (this.planning?.terminal || this.implementation?.result) &&
-      isRecord(event.message) && event.message.stopReason === 'aborted'
-    const failureReason = intentionalSubmissionAbort ? undefined : protocolFailureReason(event)
+    const intentionalSubmissionAbort =
+      this.submissions?.terminal &&
+      isRecord(event.message) &&
+      event.message.stopReason === 'aborted'
+    const failureReason = intentionalSubmissionAbort
+      ? undefined
+      : protocolFailureReason(event)
     if (failureReason) this.failureReason = failureReason
 
     const output = assistantText(event)
@@ -341,18 +338,40 @@ export async function runAgent(
     )
   }
   if ((role === 'implementer') !== (options.browserSmoke !== undefined))
-    throw new Error('Only the implementer requires an explicit browser-smoke setting.')
+    throw new Error(
+      'Only the implementer requires an explicit browser-smoke setting.'
+    )
   if ((role === 'verification-planner') !== !!options.acceptancePlan)
-    throw new Error('Acceptance planning requires an explicit context exclusively for the verification-planner role.')
-  if (options.acceptancePlan) validateAcceptancePlanContext(options.acceptancePlan)
+    throw new Error(
+      'Acceptance planning requires an explicit context exclusively for the verification-planner role.'
+    )
+  if (options.acceptancePlan)
+    validateAcceptancePlanContext(options.acceptancePlan)
+  checkSubmissionRole(role, options.submission)
+  const toolName = options.submission
+    ? resolveSubmission(options.submission).toolName
+    : role === 'implementer'
+      ? implementerToolName
+      : options.acceptancePlan
+        ? acceptancePlanToolName
+        : undefined
+  const tools = profile.tools.filter((tool) => tool !== toolName)
+  if (tools.some((tool) => tool.startsWith('submit_')))
+    throw new Error('Unexpected submission tool in ' + role + ' profile.')
   const timeoutMs = options.timeoutMs
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
     throw new Error(`Agent timeout must be a positive integer: ${timeoutMs}`)
   let systemPrompt = await readPrompt(root, profile.systemPromptPath)
   if (options.packageSkills?.length) {
-    if (!profile.tools.includes('read')) throw new Error(`${role} needs the read tool for package skills.`)
+    if (!profile.tools.includes('read'))
+      throw new Error(`${role} needs the read tool for package skills.`)
     systemPrompt += '\n\n' + packageSkillPrompt(options.packageSkills)
   }
+  if (toolName)
+    systemPrompt +=
+      '\n\nMandatory final action overriding any conflicting output instructions above. Call ' +
+      toolName +
+      ' alone with the complete structured result. Correct validation errors in this session. Assistant text cannot submit the result.'
   // The guard belongs to the loaded extension package, not necessarily to the
   // target repository. This allows `pi -e /path/to/epic/index.ts` to run
   // against an otherwise empty repository.
@@ -371,29 +390,73 @@ export async function runAgent(
     '-e',
     guard,
     '--tools',
-    [...profile.tools, ...(role === 'implementer' ? [implementerToolName] : []), ...(options.bridge ? ['browser_verify', 'browser_video_frames', 'browser_conclude'] : []), ...(options.acceptancePlan ? ['submit_acceptance_plan'] : [])].join(','),
+    [
+      ...tools,
+      ...(toolName ? [toolName] : []),
+      ...(options.bridge
+        ? ['browser_verify', 'browser_video_frames', 'browser_conclude']
+        : []),
+    ].join(','),
   ]
-  if (role === 'implementer') args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'implementer-tools.ts'))
-  if (options.bridge) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'verifier-tools.ts'))
-  if (options.acceptancePlan) args.push('-e', path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'acceptance-planner-tools.ts'))
-  for (const skill of options.packageSkills ?? []) args.push('--skill', skill.directory)
+  if (options.submission)
+    args.push('-e', path.join(path.dirname(guard), 'agent-submission-tools.ts'))
+  if (role === 'implementer')
+    args.push(
+      '-e',
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        'implementer-tools.ts'
+      )
+    )
+  if (options.bridge)
+    args.push(
+      '-e',
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        'verifier-tools.ts'
+      )
+    )
+  if (options.acceptancePlan)
+    args.push(
+      '-e',
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        'acceptance-planner-tools.ts'
+      )
+    )
+  for (const skill of options.packageSkills ?? [])
+    args.push('--skill', skill.directory)
   if (profile.provider) args.push('--provider', profile.provider)
   if (profile.model) args.push('--model', profile.model)
   if (profile.thinking) args.push('--thinking', profile.thinking)
   const promptDir = await fs.mkdtemp(path.join(tmpdir(), 'pi-epic-'))
   const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_EPIC_ROLE: role }
   delete childEnv.PI_EPIC_BROWSER_SMOKE
-  if (options.browserSmoke !== undefined) childEnv.PI_EPIC_BROWSER_SMOKE = String(options.browserSmoke)
+  if (options.browserSmoke !== undefined)
+    childEnv.PI_EPIC_BROWSER_SMOKE = String(options.browserSmoke)
   delete childEnv.PI_EPIC_ACCEPTANCE_CONTEXT
+  delete childEnv.PI_EPIC_SUBMISSION_CONTEXT
   let sandboxedInvocation: string
   let stdoutLog: AgentRunStdoutLog
   try {
     const promptPath = path.join(promptDir, `${role}.md`)
-    await fs.writeFile(promptPath, systemPrompt, { encoding: 'utf8', mode: 0o600 })
+    await fs.writeFile(promptPath, systemPrompt, {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
     args.push('--append-system-prompt', promptPath, userPrompt)
+    if (options.submission) {
+      const file = path.join(promptDir, 'submission.json')
+      await fs.writeFile(file, JSON.stringify(options.submission), {
+        mode: 0o600,
+      })
+      childEnv.PI_EPIC_SUBMISSION_CONTEXT = file
+    }
     if (options.acceptancePlan) {
       const contextPath = path.join(promptDir, 'acceptance-context.json')
-      await fs.writeFile(contextPath, JSON.stringify(options.acceptancePlan), { mode: 0o600 })
+      await fs.writeFile(contextPath, JSON.stringify(options.acceptancePlan), {
+        mode: 0o600,
+      })
       childEnv.PI_EPIC_ACCEPTANCE_CONTEXT = contextPath
     }
     if (options.bridge) {
@@ -423,16 +486,21 @@ export async function runAgent(
       signal: options.signal,
     })
     let submissionEvents = Promise.resolve()
-    const outputCollector = new AgentOutputCollector(options, (submission, attempt) => {
-      if (options.onPlanSubmission) {
-        const onSubmission = options.onPlanSubmission
-        submissionEvents = submissionEvents.then(() => onSubmission(submission, attempt, stdoutLog.filePath))
-        void submissionEvents.catch((error: unknown) => {
-          fail(error instanceof Error ? error : new Error(String(error)))
-          child.kill('SIGTERM')
-        })
+    const outputCollector = new AgentOutputCollector(
+      options,
+      (submission, attempt) => {
+        if (options.onPlanSubmission) {
+          const onSubmission = options.onPlanSubmission
+          submissionEvents = submissionEvents.then(() =>
+            onSubmission(submission, attempt, stdoutLog.filePath)
+          )
+          void submissionEvents.catch((error: unknown) => {
+            fail(error instanceof Error ? error : new Error(String(error)))
+            child.kill('SIGTERM')
+          })
+        }
       }
-    })
+    )
     let stderr = ''
     let settled = false
     let progressNotified = false
@@ -452,12 +520,18 @@ export async function runAgent(
       settled = true
       const output = outputCollector.snapshot()
       cleanup()
-      reject(new AgentRunFailure(error, {
-        stdoutLogPath: stdoutLog.filePath,
-        ...(output.provider === undefined ? {} : { provider: output.provider }),
-        ...(output.model === undefined ? {} : { model: output.model }),
-        ...(output.usage === undefined ? {} : { usage: { ...output.usage, incomplete: true } }),
-      }))
+      reject(
+        new AgentRunFailure(error, {
+          stdoutLogPath: stdoutLog.filePath,
+          ...(output.provider === undefined
+            ? {}
+            : { provider: output.provider }),
+          ...(output.model === undefined ? {} : { model: output.model }),
+          ...(output.usage === undefined
+            ? {}
+            : { usage: { ...output.usage, incomplete: true } }),
+        })
+      )
     }
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
@@ -512,8 +586,13 @@ export async function runAgent(
       cleanup()
       const failureReason = output.failureReason
       resolve({
-        ...(output.implementation ? { implementation: output.implementation } : {}),
-        ...(output.acceptancePlan ? { acceptancePlan: output.acceptancePlan } : {}),
+        submission: output.submission,
+        ...(output.implementation
+          ? { implementation: output.implementation }
+          : {}),
+        ...(output.acceptancePlan
+          ? { acceptancePlan: output.acceptancePlan }
+          : {}),
         role,
         exitCode: failureReason ? 1 : (exitCode ?? 1),
         output: output.output || redactSecrets(output.diagnosticTail),
@@ -526,114 +605,4 @@ export async function runAgent(
       })
     })
   })
-}
-
-export function parseJsonResponse<T>(output: string, role: AgentRole): T {
-  const trimmed = output
-    .trim()
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '')
-  try {
-    return JSON.parse(trimmed) as T
-  } catch (error) {
-    throw new Error(
-      `${role} returned invalid JSON: ${String(error)}\n${trimmed.slice(0, 2_000)}`,
-      { cause: error }
-    )
-  }
-}
-
-export function parseMarkdownResponse(output: string, role: AgentRole): string {
-  const trimmed = output
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*/i, '')
-    .replace(/\s*```$/, '')
-  if (!trimmed.startsWith('# Implementation Plan'))
-    throw new Error(
-      `${role} did not return a plan beginning with '# Implementation Plan'.`
-    )
-  return trimmed
-}
-
-export function parsePlannerResponse(
-  output: string
-): string | PlannerContextRequest {
-  const trimmed = output
-    .trim()
-    .replace(/^```(?:json|markdown|md)?\s*/i, '')
-    .replace(/\s*```$/, '')
-  try {
-    const parsed = JSON.parse(trimmed) as Partial<PlannerContextRequest>
-    const questions = Array.isArray(parsed.questions)
-      ? parsed.questions.filter(
-          (item): item is { question: string; reason: string } =>
-            Boolean(
-              item &&
-              typeof item.question === 'string' &&
-              typeof item.reason === 'string'
-            )
-        )
-      : []
-    if (parsed.status === 'needs_more_context' && questions.length > 0) {
-      return {
-        status: 'needs_more_context',
-        questions,
-      }
-    }
-  } catch {
-    // A normal planner response is Markdown, not JSON.
-  }
-  return parseMarkdownResponse(trimmed, 'planner')
-}
-
-export function parseTaskDecomposition(output: string): EpicTask[] {
-  const parsed = parseJsonResponse<{ tasks?: EpicTask[] }>(output, 'task-planner')
-  if (!Array.isArray(parsed.tasks) || parsed.tasks.length === 0)
-    throw new Error('Task Planner returned no implementation tasks.')
-  for (const task of parsed.tasks) {
-    if (
-      !task ||
-      typeof task.id !== 'string' ||
-      typeof task.title !== 'string' ||
-      typeof task.objective !== 'string' ||
-      !task.files ||
-      !Array.isArray(task.files.context) ||
-      !task.files.context.every((file) => typeof file === 'string') ||
-      !Array.isArray(task.files.expectedChanges) ||
-      !task.files.expectedChanges.every((file) => typeof file === 'string') ||
-      'scope' in task ||
-      !Array.isArray(task.implementation) ||
-      !Array.isArray(task.acceptanceCriteria) ||
-      !Array.isArray(task.verification) ||
-      !Array.isArray(task.manualReviewSteps) ||
-      !Array.isArray(task.requiredChecks) ||
-      !Array.isArray(task.deferredChecks) ||
-      typeof task.reason !== 'string' ||
-      task.reason.trim().length === 0
-    )
-      throw new Error('Task Planner returned an invalid task.')
-    if (
-      task.acceptanceCriteria.length === 0 ||
-      task.manualReviewSteps.length === 0
-    )
-      throw new Error(
-        `Task ${task.id} must include acceptance criteria and manual review steps.`
-      )
-    if (
-      !task.requiredChecks.every((check) => typeof check === 'string') ||
-      !task.deferredChecks.every((check) => typeof check === 'string')
-    )
-      throw new Error(`Task ${task.id} contains invalid check names.`)
-    const required = new Set(task.requiredChecks)
-    if (required.size !== task.requiredChecks.length)
-      throw new Error(`Task ${task.id} contains duplicate required checks.`)
-    const deferred = new Set(task.deferredChecks)
-    if (deferred.size !== task.deferredChecks.length)
-      throw new Error(`Task ${task.id} contains duplicate deferred checks.`)
-    if (task.deferredChecks.some((check) => required.has(check)))
-      throw new Error(
-        `Task ${task.id} cannot require and defer the same check.`
-      )
-  }
-  return parsed.tasks
 }

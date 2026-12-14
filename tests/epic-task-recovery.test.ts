@@ -1,3 +1,9 @@
+import { draftPlan } from './plan-fixture.ts'
+import { registerSubmissionTool } from '../pi/extensions/epic/submission-tools.ts'
+import { resolveSubmission } from '../pi/extensions/epic/submission-invocation.ts'
+import { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
+import { runSubmissionTool } from './submission-tool-fixture.ts'
+import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -160,21 +166,32 @@ function dependencies(calls: string[]): EpicServiceDependencies {
       exitCode: 0,
       output:
         input.role === 'verification-planner'
-          ? JSON.stringify({ version: 1, criterionVersion: 1, criteria: [], obligations: [] })
-          : input.role === 'handoff-writer'
-          ? '# Project Handoff\n\n## Current functionality\n- Package metadata exists.\n\n## Architecture\n- package.json defines the package.\n\n## Invariants\n- Preserve package metadata.\n'
-          : input.role === 'reviewer'
           ? JSON.stringify({
-              passed: true,
-              summary: 'Recovered implementation is valid.',
-              acceptanceCriteria: [],
-              reconciliation: [],
-              findings: [],
+              version: 1,
+              criterionVersion: 1,
+              criteria: [],
+              obligations: [],
             })
-          : '',
-      implementation: input.role === 'implementer'
-        ? { summary: 'Implemented the task.', checks: [] }
-        : undefined,
+          : input.role === 'handoff-writer'
+            ? '# Project Handoff\n\n## Current functionality\n- Package metadata exists.\n\n## Architecture\n- package.json defines the package.\n\n## Invariants\n- Preserve package metadata.\n'
+            : '',
+      submission:
+        input.role === 'reviewer'
+          ? {
+              kind: 'review',
+              value: {
+                passed: true,
+                summary: 'Recovered implementation is valid.',
+                acceptanceCriteria: [],
+                reconciliation: [],
+                findings: [],
+              },
+            }
+          : undefined,
+      implementation:
+        input.role === 'implementer'
+          ? { summary: 'Implemented the task.', checks: [] }
+          : undefined,
       stderr: '',
       stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
     }
@@ -193,6 +210,38 @@ function dependencies(calls: string[]): EpicServiceDependencies {
   return { runAgentActor, timer: { setTimeout, clearTimeout } }
 }
 
+function taskPlannerFixture(
+  t: TestContext,
+  script: Record<string, unknown>[][],
+  calls: string[]
+): EpicServiceDependencies['runAgentActor'] {
+  return async (input) => {
+    calls.push(input.prompt)
+    assert.equal(input.submission?.kind, 'task_plan')
+    const contract = resolveSubmission(input.submission)
+    const events: Promise<void>[] = []
+    const collector = new AgentOutputCollector(input, (attempt, n) => {
+      assert.ok(input.onPlanSubmission)
+      events.push(input.onPlanSubmission(attempt, n, 'fake.log'))
+    })
+    const { output } = await runSubmissionTool(
+      t,
+      script,
+      contract.toolName,
+      (pi) => registerSubmissionTool(pi, contract),
+      collector
+    )
+    await Promise.all(events)
+    return {
+      ...output,
+      exitCode: output.failureReason ? 1 : 0,
+      role: input.role,
+      stderr: '',
+      stdoutLogPath: 'fake.log',
+    }
+  }
+}
+
 test('task decomposition invokes task-planner with the approved plan and epic context', async () => {
   const { root, state } = await fixture()
   const calls: { role: string; prompt: string }[] = []
@@ -204,27 +253,31 @@ test('task decomposition invokes task-planner with the approved plan and epic co
       const result: AgentRunResult = {
         role: input.role,
         exitCode: 0,
-        output: JSON.stringify({
-          tasks: [
-            {
-              id: 'T1',
-              title: 'Create package metadata',
-              objective: 'Create package metadata.',
-              files: {
-                context: [],
-                expectedChanges: ['package.json'],
+        output: '',
+        submission: {
+          kind: 'task_plan',
+          value: {
+            tasks: [
+              {
+                id: 'T1',
+                title: 'Create package metadata',
+                objective: 'Create package metadata.',
+                files: {
+                  context: [],
+                  expectedChanges: ['package.json'],
+                },
+                implementation: ['Create package metadata.'],
+                acceptanceCriteria: ['Package metadata exists.'],
+                verification: ['test -f package.json'],
+                manualReviewSteps: ['Review package metadata.'],
+                risks: [],
+                requiredChecks: [],
+                deferredChecks: [],
+                reason: 'This task has no prerequisite tasks.',
               },
-              implementation: ['Create package metadata.'],
-              acceptanceCriteria: ['Package metadata exists.'],
-              verification: ['test -f package.json'],
-              manualReviewSteps: ['Review package metadata.'],
-              risks: [],
-              requiredChecks: [],
-              deferredChecks: [],
-              reason: 'This task has no prerequisite tasks.',
-            },
-          ],
-        }),
+            ],
+          },
+        },
         stderr: '',
         stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
       }
@@ -240,6 +293,7 @@ test('task decomposition invokes task-planner with the approved plan and epic co
 
     const next = await decompositionServices.decompose(state)
 
+    assert.equal(calls.length, 1)
     assert.equal(calls[0]?.role, 'task-planner')
     assert.match(calls[0]?.prompt ?? '', /Epic:\nRecovery test/)
     assert.match(calls[0]?.prompt ?? '', /Approved plan:\n# Approved plan/)
@@ -264,7 +318,7 @@ test('task decomposition invokes task-planner with the approved plan and epic co
   }
 })
 
-test('task decomposition repairs an invalid check policy before persisting tasks', async () => {
+test('task decomposition repairs an invalid check policy before persisting tasks', async (t) => {
   const { root, state } = await fixture()
   const calls: string[] = []
   try {
@@ -287,20 +341,11 @@ test('task decomposition repairs an invalid check policy before persisting tasks
       requiredChecks: [],
       reason: 'Browser verification is manual.',
     }
-    const runAgentActor: EpicServiceDependencies['runAgentActor'] = async (
-      input
-    ) => {
-      calls.push(input.prompt)
-      return {
-        role: input.role,
-        exitCode: 0,
-        output: JSON.stringify({
-          tasks: [calls.length === 1 ? invalidTask : validTask],
-        }),
-        stderr: '',
-        stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
-      }
-    }
+    const runAgentActor = taskPlannerFixture(
+      t,
+      [[{ tasks: [invalidTask] }], [{ tasks: [validTask] }]],
+      calls
+    )
     const decompositionServices = createEpicServices(
       context(),
       () => ({ stage: 'decomposing_tasks', wait: 'active' }),
@@ -311,9 +356,7 @@ test('task decomposition repairs an invalid check policy before persisting tasks
 
     const next = await decompositionServices.decompose(state)
 
-    assert.equal(calls.length, 2)
-    assert.match(calls[1] ?? '', /Task T1 requires focused-tests/)
-    assert.match(calls[1] ?? '', /Previous invalid response/)
+    assert.equal(calls.length, 1)
     assert.deepEqual(next.tasks?.[0]?.requiredChecks, [])
     const events = await loadEpicEvents(state)
     assert.equal(
@@ -330,22 +373,11 @@ test('task decomposition repairs an invalid check policy before persisting tasks
   }
 })
 
-test('task decomposition repairs malformed JSON and escalates after its repair budget', async () => {
+test('task decomposition repairs malformed submissions and escalates after its repair budget', async (t) => {
   const { root, state } = await fixture()
-  let calls = 0
+  const calls: string[] = []
   try {
-    const runAgentActor: EpicServiceDependencies['runAgentActor'] = async (
-      input
-    ) => {
-      calls += 1
-      return {
-        role: input.role,
-        exitCode: 0,
-        output: 'not-json',
-        stderr: '',
-        stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
-      }
-    }
+    const runAgentActor = taskPlannerFixture(t, [[{}], [{}], [{}]], calls)
     const decompositionServices = createEpicServices(
       context(),
       () => ({ stage: 'decomposing_tasks', wait: 'active' }),
@@ -356,50 +388,54 @@ test('task decomposition repairs malformed JSON and escalates after its repair b
 
     await assert.rejects(
       decompositionServices.decompose(state),
-      /remained invalid after 2 repair attempts/
+      /exhausted corrections/
     )
-    assert.equal(calls, 3)
+    assert.equal(calls.length, 1)
+    const events = await loadEpicEvents(state)
+    assert.equal(
+      events.filter((e) => e.type === 'task_decomposition_rejected').length,
+      3
+    )
+    assert.equal(
+      events.some((e) => e.type === 'tasks_decomposed'),
+      false
+    )
   } finally {
     await fs.rm(root, { recursive: true, force: true })
   }
 })
 
-test('task decomposition can repair malformed JSON with a valid manifest', async () => {
+test('task decomposition can repair malformed submissions with a valid manifest', async (t) => {
   const { root, state } = await fixture()
-  let calls = 0
+  const calls: string[] = []
   try {
-    const runAgentActor: EpicServiceDependencies['runAgentActor'] = async (
-      input
-    ) => {
-      calls += 1
-      return {
-        role: input.role,
-        exitCode: 0,
-        output:
-          calls === 1
-            ? 'not-json'
-            : JSON.stringify({
-                tasks: [
-                  {
-                    id: 'T1',
-                    title: 'Valid task',
-                    objective: 'Produce a valid task.',
-                    files: { context: [], expectedChanges: [] },
-                    implementation: ['Implement the task.'],
-                    acceptanceCriteria: ['The task is complete.'],
-                    verification: ['git diff --check'],
-                    manualReviewSteps: ['Review the result.'],
-                    risks: [],
-                    requiredChecks: ['diff-check'],
-                    deferredChecks: [],
-                    reason: 'The diff must be valid.',
-                  },
-                ],
-              }),
-        stderr: '',
-        stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
-      }
-    }
+    const runAgentActor = taskPlannerFixture(
+      t,
+      [
+        [{}],
+        [
+          {
+            tasks: [
+              {
+                id: 'T1',
+                title: 'Valid task',
+                objective: 'Produce a valid task.',
+                files: { context: [], expectedChanges: [] },
+                implementation: ['Implement the task.'],
+                acceptanceCriteria: ['The task is complete.'],
+                verification: ['git diff --check'],
+                manualReviewSteps: ['Review the result.'],
+                risks: [],
+                requiredChecks: ['diff-check'],
+                deferredChecks: [],
+                reason: 'The diff must be valid.',
+              },
+            ],
+          },
+        ],
+      ],
+      calls
+    )
     const decompositionServices = createEpicServices(
       context(),
       () => ({ stage: 'decomposing_tasks', wait: 'active' }),
@@ -410,7 +446,7 @@ test('task decomposition can repair malformed JSON with a valid manifest', async
 
     const next = await decompositionServices.decompose(state)
 
-    assert.equal(calls, 2)
+    assert.equal(calls.length, 1)
     assert.equal(next.tasks?.[0]?.id, 'T1')
   } finally {
     await fs.rm(root, { recursive: true, force: true })
@@ -804,3 +840,80 @@ for (const scenario of ['large staged diff', 'large untracked diff'] as const) {
     }
   })
 }
+
+test('structured discovery and revision preserve human edits and approved Markdown integrity', async (t) => {
+  const { root, state } = await fixture()
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const report = {
+    epicSummary: 'Metadata',
+    relevantFiles: [],
+    codeExcerpts: [],
+    callPaths: [],
+    dataFlow: [],
+    existingPatterns: [],
+    tests: [],
+    verificationCommands: [],
+    architectureConstraints: [],
+    risks: [],
+    uncertainties: [],
+  }
+  const runAgentActor: EpicServiceDependencies['runAgentActor'] = async (
+    input
+  ) => {
+    const context = input.submission
+    assert.ok(context)
+    const value =
+      context.kind === 'scout_report'
+        ? report
+        : context.kind === 'plan' && context.mode === 'revision'
+          ? {
+              status: 'ready',
+              plan: {
+                ...draftPlan,
+                objective: 'Add package metadata',
+                revisionLog: [
+                  ...draftPlan.revisionLog,
+                  'Clarified package metadata',
+                ],
+              },
+            }
+          : { status: 'ready', plan: draftPlan }
+    return {
+      role: input.role,
+      submission: { kind: context.kind, value },
+      exitCode: 0,
+      output: 'Ignored prose',
+      stderr: '',
+      stdoutLogPath: 'fake.log',
+    }
+  }
+  const services = createEpicServices(
+    context(),
+    () => ({ stage: 'planning', wait: 'active' }),
+    { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 },
+    configuration(),
+    { runAgentActor, timer: { setTimeout, clearTimeout } }
+  )
+  const discovered = await services.scout({
+    ...state,
+    planApproved: false,
+    approvedPlanHash: undefined,
+    planRevision: 0,
+  })
+  const planned = await services.plan(discovered.state, discovered.report)
+  assert.equal(planned.result.status, 'ready')
+  await fs.appendFile(state.planPath, 'R: Clarify package metadata\n')
+  await assert.rejects(services.approvePlan(planned.state), /unresolved/)
+  const revised = await services.reviewPlan(planned.state)
+  assert.equal(revised.state.planRevision, 2)
+  const markdown = await fs.readFile(state.planPath, 'utf8')
+  assert.match(markdown, /Initial draft\n- Clarified package metadata/)
+  await fs.appendFile(state.planPath, 'Human addition\n')
+  const approved = await services.approvePlan(revised.state)
+  assert.equal(
+    approved.approvedPlanHash,
+    hashPlan(markdown + 'Human addition\n')
+  )
+  await fs.appendFile(state.planPath, 'Later edit\n')
+  await assert.rejects(services.decompose(approved), /changed after approval/)
+})

@@ -2,4 +2,4 @@ This is focused independent review of replacement browser evidence, not another 
 
 Review these obligations: {{obligationIds}}.
 
-Return JSON { result: ReviewResult, inspectedObligationIds: string[], limitations: string[] }. List an obligation as inspected only after opening its cited evidence and independently checking its claims. Every unsupported conclusion, missing image, or incomplete inspection must appear in limitations. Do not modify files.
+Call submit_browser_evidence_review with { result: ReviewResult, inspectedObligationIds: string[], limitations: string[] }. List an obligation as inspected only after opening its cited evidence and independently checking its claims. Every unsupported conclusion, missing image, or incomplete inspection must appear in limitations. Do not modify files.

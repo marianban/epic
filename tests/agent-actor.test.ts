@@ -13,7 +13,7 @@ test('agent actor returns output and propagates child aborts without uncaught er
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-actor-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
   const prompt = path.join(root, 'prompt.md')
-  await fs.writeFile(prompt, 'Test reviewer')
+  await fs.writeFile(prompt, 'Test task-reviewer')
   t.mock.method(SandboxManager, 'checkDependencies', () => ({ errors: [], warnings: [] }))
   t.mock.method(SandboxManager, 'initialize', async () => undefined)
   t.mock.method(SandboxManager, 'isSandboxingEnabled', () => true)
@@ -26,9 +26,9 @@ test('agent actor returns output and propagates child aborts without uncaught er
   const input = {
     repositoryRoot: root,
     agentRunDirectory: root,
-    role: 'reviewer' as const,
+    role: 'task-reviewer' as const,
     prompt: 'Review',
-    profile: { role: 'reviewer' as const, systemPromptPath: prompt, tools: [], readOnly: true },
+    profile: { role: 'task-reviewer' as const, systemPromptPath: prompt, tools: [], readOnly: true },
     timeoutMs: 5000,
   }
   const result = await runAgentActor(input)
@@ -45,7 +45,7 @@ test('agent actor returns output and propagates child aborts without uncaught er
       ...input,
       signal: controller.signal,
       onProgress: (message) => {
-        if (message.startsWith('reviewer child started')) controller.abort(reason)
+        if (message.startsWith('task-reviewer child started')) controller.abort(reason)
       },
     }),
     (error: unknown) => {
@@ -64,7 +64,7 @@ for (const interruption of ['abort', 'timeout'] as const) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-telemetry-'))
     t.after(() => fs.rm(root, { recursive: true, force: true }))
     const prompt = path.join(root, 'prompt.md')
-    await fs.writeFile(prompt, 'Test reviewer')
+    await fs.writeFile(prompt, 'Test task-reviewer')
     t.mock.method(SandboxManager, 'checkDependencies', () => ({ errors: [], warnings: [] }))
     t.mock.method(SandboxManager, 'initialize', async () => undefined)
     t.mock.method(SandboxManager, 'isSandboxingEnabled', () => true)
@@ -80,13 +80,13 @@ for (const interruption of ['abort', 'timeout'] as const) {
     await assert.rejects(runAgentActor({
       repositoryRoot: root,
       agentRunDirectory: root,
-      role: 'reviewer',
+      role: 'task-reviewer',
       prompt: 'Review',
-      profile: { role: 'reviewer', systemPromptPath: prompt, tools: [], readOnly: true },
+      profile: { role: 'task-reviewer', systemPromptPath: prompt, tools: [], readOnly: true },
       timeoutMs: interruption === 'timeout' ? 1_000 : 5_000,
       signal: controller.signal,
       onProgress: (message) => {
-        if (interruption === 'abort' && message === 'reviewer started producing output.') controller.abort(reason)
+        if (interruption === 'abort' && message === 'task-reviewer started producing output.') controller.abort(reason)
       },
     }), (error: unknown) => {
       assert.ok(error instanceof AgentRunFailure)

@@ -1,3 +1,7 @@
+import { planContract, type PlannerResult } from './plan-submission.ts'
+import { renderPlan } from './plan-renderer.ts'
+import { scoutContract } from './scout-submission.ts'
+import { submitted, type SubmissionContext } from './submission-invocation.ts'
 import { resolvePackageSkills } from './package-skills.ts'
 import { renderPrompt } from './prompt-template.ts'
 import { AgentRunFailure } from './agent-run-failure.ts'
@@ -17,7 +21,11 @@ import type { AcceptancePlanInvocation } from './acceptance-plan-session.ts'
 import { finalizeReviewReport } from './verification-report.ts'
 import { runTaskVerification } from './verification-runner.ts'
 import { browserVerificationPrompt } from './browser-verification-prompt.ts'
-import { browserEvidenceReviewInstructions, validateBrowserEvidenceAssessment } from './browser-evidence-review.ts'
+import {
+  browserObligationIds,
+  browserEvidenceReviewInstructions,
+  validateBrowserEvidenceAssessment,
+} from './browser-evidence-review.ts'
 import { decideTask, assertAcceptedReport } from './verification-decisions.ts'
 import type {
   VerificationOperation,
@@ -29,13 +37,7 @@ import * as fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import * as path from 'node:path'
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
-import {
-  parseJsonResponse,
-  parseMarkdownResponse,
-  parsePlannerResponse,
-  parseTaskDecomposition,
-  type AgentRunResult,
-} from './agents.ts'
+import type { AgentRunResult } from './agents.ts'
 import {
   appendEvent,
   loadEpicEvents,
@@ -48,7 +50,6 @@ import {
   extractReviewInstructions,
   hashPlan,
   validatePlanForApproval,
-  validatePlanRevision,
 } from './plan-review.ts'
 import {
   checkResultArtifactPath,
@@ -88,12 +89,11 @@ import {
   validateTaskDelta,
 } from './git-checkpoints.ts'
 import { resolveAvailableCheckNames, runCheckSuite } from './checks.ts'
-import { validateTaskCheckPolicies } from './task-check-policy.ts'
+import { taskPlanContract } from './task-plan-submission.ts'
 import type {
   CheckSuiteResult,
   BrowserSmokeResult,
   DevServerDiagnostics,
-  PlannerContextRequest,
   ReviewResult,
   ScoutReport,
   EpicClock,
@@ -116,7 +116,7 @@ export interface EpicServices {
   plan(
     state: EpicDomainState,
     report: ScoutReport
-  ): Promise<{ state: EpicDomainState; result: string | PlannerContextRequest }>
+  ): Promise<{ state: EpicDomainState; result: PlannerResult }>
   approvePlan(state: EpicDomainState): Promise<EpicDomainState>
   reviewPlan(
     state: EpicDomainState
@@ -330,6 +330,12 @@ export function createEpicServices(
   ) => ctx.ui.notify(message, level)
   const agentFailure = (run: AgentRunResult): string =>
     run.failureReason || run.stderr || run.output.slice(-2_000)
+  interface InvocationOptions {
+    operation?: VerificationOperation
+    planning?: AcceptancePlanInvocation
+    submission?: SubmissionContext
+    onSubmission?: AcceptancePlanInvocation['onSubmission']
+  }
   const runRoleInvocation = async (
     state: EpicDomainState,
     role: Parameters<typeof runAgentActor>[0]['role'],
@@ -337,8 +343,7 @@ export function createEpicServices(
     action: string,
     taskId: string | undefined,
     invocationId: string,
-    operation?: VerificationOperation,
-    planning?: AcceptancePlanInvocation
+    { operation, planning, submission, onSubmission }: InvocationOptions
   ): Promise<AgentRunResult> => {
     prompt = await withTaskHandoff(state, role, prompt)
     if (operation?.taskHistory) prompt += operation.taskHistory
@@ -402,6 +407,7 @@ export function createEpicServices(
           operation?.signal ?? ctx.signal
         )
         result = await dependencies.runAgentActor({
+          submission,
           packageSkills,
           repositoryRoot: state.repositoryRoot,
           agentRunDirectory,
@@ -413,11 +419,14 @@ export function createEpicServices(
             : (profile.timeoutMs ?? configuration.agentTimeoutMs),
           signal: operation?.signal ?? ctx.signal,
           bridge: operation?.bridge,
-          browserSmoke: role === 'implementer'
-            ? state.tasks?.[state.currentTaskIndex]?.requiredChecks.includes('browser-smoke')
-            : undefined,
+          browserSmoke:
+            role === 'implementer'
+              ? state.tasks?.[state.currentTaskIndex]?.requiredChecks.includes(
+                  'browser-smoke'
+                )
+              : undefined,
           acceptancePlan: planning?.context,
-          onPlanSubmission: planning?.onSubmission,
+          onPlanSubmission: planning?.onSubmission ?? onSubmission,
           onProgress: (message) =>
             ctx.ui.setStatus('epic', `${state.epicId}: ${message}`),
         })
@@ -514,8 +523,17 @@ export function createEpicServices(
     prompt: string,
     action: string,
     taskId: string | undefined,
-    operation?: VerificationOperation
-  ) => runRoleInvocation(state, role, prompt, action, taskId, randomUUID(), operation)
+    options: InvocationOptions
+  ) =>
+    runRoleInvocation(
+      state,
+      role,
+      prompt,
+      action,
+      taskId,
+      randomUUID(),
+      options
+    )
 
   return {
     ctx,
@@ -528,36 +546,38 @@ export function createEpicServices(
         'scout',
         scoutEpicPrompt(next, questions),
         questions.length ? 'focused discovery' : 'repository discovery',
-        undefined
+        undefined,
+        { submission: { kind: 'scout_report' } }
       )
       if (run.exitCode !== 0)
         throw new Error(`Scout failed: ${agentFailure(run)}`)
-      const report = parseJsonResponse<ScoutReport>(run.output, 'scout')
+      const report = scoutContract.validate(submitted(run, 'scout_report'))
       next.scoutReportPath = await persistScoutReport(next, report)
       return { state: next, report }
     },
     async plan(state, report) {
+      const submission = {
+        kind: 'plan',
+        mode: 'draft',
+        scoutRound: state.scoutRound,
+        maxScoutRounds: state.maxScoutRounds,
+      } as const
       const run = await runRole(
         state,
         'planner',
         plannerEpicPrompt(state, report, null),
         'planning',
-        undefined
+        undefined,
+        { submission }
       )
       if (run.exitCode !== 0)
         throw new Error(`Planner failed: ${agentFailure(run)}`)
-      const result = parsePlannerResponse(run.output)
-      if (typeof result !== 'string') {
-        const max = state.maxScoutRounds
-        if (state.scoutRound >= max)
-          throw new Error(
-            `Planner requested more Scout context after the maximum of ${max} rounds.`
-          )
-        return { state, result }
-      }
+      const result = planContract(submission).validate(submitted(run, 'plan'))
+      if (result.status === 'needs_more_context') return { state, result }
       const next = { ...state }
-      await writePlanRevision(next, result, clock.now())
-      await fs.writeFile(next.planPath, `${result}\n`, 'utf8')
+      const markdown = renderPlan(result.plan)
+      await writePlanRevision(next, markdown, clock.now())
+      await fs.writeFile(next.planPath, markdown + '\n', 'utf8')
       return {
         state: next,
         result,
@@ -602,17 +622,21 @@ export function createEpicServices(
           ) as ScoutReport)
         : undefined
       if (!report) throw new Error('Scout report is missing from epic state.')
+      const submission = { kind: 'plan', mode: 'revision', current } as const
       const run = await runRole(
         state,
         'plan-reviewer',
         plannerEpicPrompt(state, report, current, instructions),
         'plan revision',
-        undefined
+        undefined,
+        { submission }
       )
       if (run.exitCode !== 0)
         throw new Error(`Plan reviewer failed: ${agentFailure(run)}`)
-      const revised = parseMarkdownResponse(run.output, 'plan-reviewer')
-      validatePlanRevision(current, revised, instructions)
+      const result = planContract(submission).validate(submitted(run, 'plan'))
+      if (result.status !== 'ready')
+        throw new Error('Revision requires a complete plan.')
+      const revised = renderPlan(result.plan)
       const next = {
         ...state,
         planApproved: false,
@@ -633,70 +657,44 @@ export function createEpicServices(
         configuration,
         ['fast', 'full', 'final']
       )
-      let tasks: EpicTask[] | undefined
-      let previousOutput = ''
-      let errors: string[] = []
-      for (
-        let attempt = 0;
-        attempt <= configuration.maxTaskPlanRepairs;
-        attempt += 1
-      ) {
-        const run = await runRole(
-          state,
-          'task-planner',
-          taskPlannerTask(
-            state,
-            plan,
-            availableChecks,
-            attempt === 0
-              ? undefined
-              : {
-                  previousOutput,
-                  errors,
-                  repairAttempt: attempt,
-                  maxRepairAttempts: configuration.maxTaskPlanRepairs,
-                }
-          ),
-          attempt === 0
-            ? 'task decomposition'
-            : `task decomposition repair ${attempt}`,
-          undefined
-        )
-        if (run.exitCode !== 0)
-          throw new Error(`Task decomposition failed: ${agentFailure(run)}`)
-        previousOutput = run.output
-        try {
-          const candidate = parseTaskDecomposition(run.output)
-          const validation = validateTaskCheckPolicies(
-            candidate,
-            availableChecks,
-            finalAvailableChecks
-          )
-          if (validation.valid) {
-            tasks = candidate
-            break
-          }
-          errors = validation.errors
-        } catch (error) {
-          errors = [error instanceof Error ? error.message : String(error)]
-        }
-        await appendEvent(
-          state,
-          getBoundary().stage,
-          clock.now(),
-          'task_decomposition_rejected',
-          {
-            attempt: attempt + 1,
-            repairAttempt: attempt,
-            maxRepairAttempts: configuration.maxTaskPlanRepairs,
-            errors,
-          }
-        )
+      const submission = {
+        kind: 'task_plan' as const,
+        availableChecks,
+        finalAvailableChecks,
+        maxSubmissions: configuration.maxTaskPlanRepairs + 1,
       }
-      if (!tasks)
-        throw new Error(
-          `Task decomposition remained invalid after ${configuration.maxTaskPlanRepairs} repair attempts: ${errors.join(' ')}`
-        )
+      const run = await runRole(
+        state,
+        'task-planner',
+        taskPlannerTask(state, plan, availableChecks, finalAvailableChecks),
+        'task decomposition',
+        undefined,
+        {
+          submission,
+          onSubmission: async (attempt, number) => {
+            if (attempt.accepted) return
+            await appendEvent(
+              state,
+              getBoundary().stage,
+              clock.now(),
+              'task_decomposition_rejected',
+              {
+                attempt: number,
+                repairAttempt: number - 1,
+                maxRepairAttempts: configuration.maxTaskPlanRepairs,
+                errors: attempt.issues.map(
+                  (issue) => issue.path + ': ' + issue.message
+                ),
+              }
+            )
+          },
+        }
+      )
+      if (run.exitCode !== 0)
+        throw new Error(`Task decomposition failed: ${agentFailure(run)}`)
+      const { tasks } = taskPlanContract(submission).validate(
+        submitted(run, 'task_plan')
+      )
       const next = {
         ...state,
         tasks,
@@ -742,9 +740,24 @@ export function createEpicServices(
         retryLimit: configuration.maxAcceptancePlanRetries,
         initialize: () => store.initialize(state),
         write: (record) => store.write(record),
-        persistPlan: (plan) => persistImmutableJsonArtifact(state, `reviews/${randomUUID()}-verification-plan.json`, plan),
-        run: (prompt, invocationId, planning) => runRoleInvocation(state, 'verification-planner', prompt, 'acceptance scenario planning', state.tasks?.[state.currentTaskIndex]?.id, invocationId, undefined, planning),
-        event: (type, timestamp, payload) => appendEvent(state, getBoundary().stage, timestamp, type, payload),
+        persistPlan: (plan) =>
+          persistImmutableJsonArtifact(
+            state,
+            `reviews/${randomUUID()}-verification-plan.json`,
+            plan
+          ),
+        run: (prompt, invocationId, planning) =>
+          runRoleInvocation(
+            state,
+            'verification-planner',
+            prompt,
+            'acceptance scenario planning',
+            state.tasks?.[state.currentTaskIndex]?.id,
+            invocationId,
+            { planning }
+          ),
+        event: (type, timestamp, payload) =>
+          appendEvent(state, getBoundary().stage, timestamp, type, payload),
       })
     },
     async verifyTask(state, signal) {
@@ -754,8 +767,15 @@ export function createEpicServices(
         {
           clock,
           correctCommand: (current, prompt, operation, planning) =>
-            runRoleInvocation(current, 'verification-planner', prompt, 'acceptance command correction',
-              current.tasks?.[current.currentTaskIndex]?.id, randomUUID(), operation, planning),
+            runRoleInvocation(
+              current,
+              'verification-planner',
+              prompt,
+              'acceptance command correction',
+              current.tasks?.[current.currentTaskIndex]?.id,
+              randomUUID(),
+              { operation, planning }
+            ),
           createFindingId: randomUUID,
           timer: dependencies.timer,
           executablePath: configuration.checks.browserSmoke.executablePath,
@@ -783,26 +803,74 @@ export function createEpicServices(
               cycle
             ),
           reviewEvidence: async (current, cycle, operation, context) => {
-            if (!current.taskBaselineSha) throw new Error('Cannot review evidence without a task baseline.')
+            if (!current.taskBaselineSha)
+              throw new Error('Cannot review evidence without a task baseline.')
             const plan = await readApprovedPlan(current)
-            const diff = await getTaskDiff(current.repositoryRoot, current.taskBaselineSha)
-            const changes = await inspectTaskChanges(current.repositoryRoot, current.taskBaselineSha)
-            const artifact = await fs.readFile(currentTaskArtifactPath(current), 'utf8')
-            const prompt = reviewerTask(current, plan, diff,
-              JSON.stringify({ acceptanceVerification: summarizeVerificationCycle(cycle) }),
-              artifact, changes.changes.map(change => change.path)) + '\n\n' + browserEvidenceReviewInstructions(cycle) + '\n\n' + findingReviewInstructions(context)
-            const run = await runRole(current, 'reviewer', prompt,
-              'browser evidence review', current.tasks?.[current.currentTaskIndex]?.id, operation)
-            if (run.exitCode !== 0) throw new Error(`Evidence reviewer failed: ${agentFailure(run)}`)
-            const assessment = validateBrowserEvidenceAssessment(parseJsonResponse<unknown>(run.output, 'reviewer'), cycle)
-            const file = await persistImmutableJsonArtifact(current,
-              `reviews/${cycle.id}-${randomUUID()}-browser-evidence-review.json`, assessment)
-            return { state: { ...current, lastReviewResultPath: file }, ...assessment }
+            const diff = await getTaskDiff(
+              current.repositoryRoot,
+              current.taskBaselineSha
+            )
+            const changes = await inspectTaskChanges(
+              current.repositoryRoot,
+              current.taskBaselineSha
+            )
+            const artifact = await fs.readFile(
+              currentTaskArtifactPath(current),
+              'utf8'
+            )
+            const prompt =
+              reviewerTask(
+                current,
+                plan,
+                diff,
+                JSON.stringify({
+                  acceptanceVerification: summarizeVerificationCycle(cycle),
+                }),
+                artifact,
+                changes.changes.map((change) => change.path)
+              ) +
+              '\n\n' +
+              browserEvidenceReviewInstructions(cycle) +
+              '\n\n' +
+              findingReviewInstructions(context)
+            const run = await runRole(
+              current,
+              'reviewer',
+              prompt,
+              'browser evidence review',
+              current.tasks?.[current.currentTaskIndex]?.id,
+              {
+                operation,
+                submission: {
+                  kind: 'browser_evidence_review',
+                  context,
+                  ids: browserObligationIds(cycle),
+                },
+              }
+            )
+            if (run.exitCode !== 0)
+              throw new Error(`Evidence reviewer failed: ${agentFailure(run)}`)
+            const assessment = validateBrowserEvidenceAssessment(
+              submitted(run, 'browser_evidence_review'),
+              cycle
+            )
+            const file = await persistImmutableJsonArtifact(
+              current,
+              `reviews/${cycle.id}-${randomUUID()}-browser-evidence-review.json`,
+              assessment
+            )
+            return {
+              state: { ...current, lastReviewResultPath: file },
+              ...assessment,
+            }
           },
           repair: (current, feedback, operation) =>
             this.implement(current, feedback, operation),
           explore: async (current, plan, operation, errors) => {
-            if (!operation.bridge) throw new Error('Verifier requires an invocation-bound browser bridge.')
+            if (!operation.bridge)
+              throw new Error(
+                'Verifier requires an invocation-bound browser bridge.'
+              )
             const run = await runRoleInvocation(
               current,
               'verifier',
@@ -810,7 +878,7 @@ export function createEpicServices(
               'browser acceptance verification',
               current.tasks?.[current.currentTaskIndex]?.id,
               operation.bridge.invocationId,
-              operation
+              { operation }
             )
             if (run.exitCode !== 0)
               throw new Error(`Verifier failed: ${agentFailure(run)}`)
@@ -894,16 +962,22 @@ export function createEpicServices(
           implementerTask(state, plan, feedback, artifact),
           feedback ? 'bounded repair' : 'implementation',
           task.id,
-          operation
+          { operation }
         )
         if (run.exitCode !== 0)
           throw new Error(`Implementer failed: ${agentFailure(run)}`)
         const result = run.implementation
-        if (!result) throw new Error('Missing validated submit_implementation result.')
+        if (!result)
+          throw new Error('Missing validated submit_implementation result.')
         const note = implementationNote(result)
         if (operation?.repair) {
-          const invocation = verificationRecord.invocations.find(i => i.id === operation.repair?.invocationId)
-          if (invocation?.kind !== 'repair') throw new Error('Missing repair invocation for implementation history.')
+          const invocation = verificationRecord.invocations.find(
+            (i) => i.id === operation.repair?.invocationId
+          )
+          if (invocation?.kind !== 'repair')
+            throw new Error(
+              'Missing repair invocation for implementation history.'
+            )
           invocation.implementation = note
         } else if (!feedback) verificationRecord.initialImplementation = note
         devServer = result.devServer
@@ -1060,30 +1134,35 @@ export function createEpicServices(
           ? renderPrompt('sections/focused-semantic-review', {
               findingFeedback: cycle.target.feedback,
             }) + '\n\n'
-          : '') + reviewerTask(
-          state,
-          plan,
-          diff,
-          JSON.stringify({
-            checkArtifact: state.lastCheckResultPath,
-            smokeArtifact: state.lastBrowserSmokeResultPath,
-            ...(cycle
-              ? { acceptanceVerification: summarizeVerificationCycle(cycle) }
-              : {
-                  full: summarizeCheckSuite(checks.full),
-                  browserSmoke: checks.browserSmoke && summarizeSmoke(checks.browserSmoke),
-                }),
-          }),
-          artifact,
-          changedPaths
-        ) + '\n\n' + findingReviewInstructions(findingContext),
+          : '') +
+          reviewerTask(
+            state,
+            plan,
+            diff,
+            JSON.stringify({
+              checkArtifact: state.lastCheckResultPath,
+              smokeArtifact: state.lastBrowserSmokeResultPath,
+              ...(cycle
+                ? { acceptanceVerification: summarizeVerificationCycle(cycle) }
+                : {
+                    full: summarizeCheckSuite(checks.full),
+                    browserSmoke:
+                      checks.browserSmoke &&
+                      summarizeSmoke(checks.browserSmoke),
+                  }),
+            }),
+            artifact,
+            changedPaths
+          ) +
+          '\n\n' +
+          findingReviewInstructions(findingContext),
         'semantic review',
         state.tasks?.[state.currentTaskIndex]?.id,
-        operation
+        { operation, submission: { kind: 'review', context: findingContext } }
       )
       if (run.exitCode !== 0)
         throw new Error(`Reviewer failed: ${agentFailure(run)}`)
-      const parsed = parseJsonResponse<ReviewResult>(run.output, 'reviewer')
+      const parsed = submitted(run, 'review')
       const task = state.tasks?.[state.currentTaskIndex]
       if (task === undefined)
         throw new Error('Cannot review without a current task.')
@@ -1125,7 +1204,8 @@ export function createEpicServices(
         'task-reviewer',
         taskReviewTask(state, markdown, instructions),
         'task revision',
-        state.tasks?.[state.currentTaskIndex]?.id
+        state.tasks?.[state.currentTaskIndex]?.id,
+        {}
       )
       if (run.exitCode !== 0)
         throw new Error(`Task reviewer failed: ${agentFailure(run)}`)
@@ -1170,40 +1250,66 @@ export function createEpicServices(
       )
       const report = await assertAcceptedReport(state, clock)
       const record = await new VerificationStore(
-        taskVerificationPath(state), clock
+        taskVerificationPath(state),
+        clock
       ).read()
-      if (record.report?.id !== report.id || record.report.identity !== report.identity)
+      if (
+        record.report?.id !== report.id ||
+        record.report.identity !== report.identity
+      )
         throw new Error(
           'Accepted report changed before handoff generation. Retry checkpointing.'
         )
       const applicationFingerprint = await taskContentFingerprint(
-        state.repositoryRoot, state.taskBaselineSha
+        state.repositoryRoot,
+        state.taskBaselineSha
       )
-      const diff = await getTaskDiff(state.repositoryRoot, state.taskBaselineSha)
+      const diff = await getTaskDiff(
+        state.repositoryRoot,
+        state.taskBaselineSha
+      )
       const handoff = await prepareTaskHandoff(
         state,
         {
           plan: await readApprovedPlan(state),
-          taskArtifact: await fs.readFile(currentTaskArtifactPath(state), 'utf8'),
+          taskArtifact: await fs.readFile(
+            currentTaskArtifactPath(state),
+            'utf8'
+          ),
           diff,
           applicationFingerprint,
           report,
           manualReview: currentManualReview(record),
-          decisions: record.decisions.filter(decision =>
-            decision.identity === report.identity && decision.reportId === report.id),
+          decisions: record.decisions.filter(
+            (decision) =>
+              decision.identity === report.identity &&
+              decision.reportId === report.id
+          ),
         },
-        prompt => runRole(
-          state, 'handoff-writer', prompt, 'cumulative project handoff', task.id
-        )
+        (prompt) =>
+          runRole(
+            state,
+            'handoff-writer',
+            prompt,
+            'cumulative project handoff',
+            task.id,
+            {}
+          )
       )
       const paths = await validateTaskDelta(
-        state.repositoryRoot, state.taskBaselineSha, state.approvedTaskHeadSha
+        state.repositoryRoot,
+        state.taskBaselineSha,
+        state.approvedTaskHeadSha
       )
       const latestFingerprint = await taskContentFingerprint(
-        state.repositoryRoot, state.taskBaselineSha
+        state.repositoryRoot,
+        state.taskBaselineSha
       )
       if (latestFingerprint !== applicationFingerprint) {
-        const changes = await inspectTaskChanges(state.repositoryRoot, state.taskBaselineSha)
+        const changes = await inspectTaskChanges(
+          state.repositoryRoot,
+          state.taskBaselineSha
+        )
         throw new RecoverableRepositoryError(
           'Application code changed during handoff generation. Revalidate the task before checkpointing.',
           'adopt-and-revalidate',

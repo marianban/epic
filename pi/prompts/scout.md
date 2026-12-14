@@ -1,4 +1,4 @@
-Investigate the repository for this epic and return the exact JSON contract from your role prompt.
+Investigate the repository for this epic and call submit_scout_report with the complete report.
 
 Epic:
 {{epic}}

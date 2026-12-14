@@ -62,27 +62,30 @@ Run `/epic <epic>` from the project root with no active epic. Use an existing Gi
 
 ```mermaid
 flowchart TD
-    Start["Prepare skills and save Epic.md"] --> Scout["Scout the repository"]
-    Scout --> Draft["Draft plan.md"]
+    Start["Prepare skills and save Epic.md"] --> Scout["Scout the repository and submit_scout_report"]
+    Scout --> Draft["Planner calls submit_plan"]
     Draft -->|More evidence needed within limit| Scout
-    Draft -->|Ready| Review{"Review plan"}
-    Review -->|Continue with R: instructions| Revise["Revise plan.md"]
-    Revise --> Review
+    Draft -->|Ready| Render["Render plan.md"]
+    Render --> Review{"Review plan"}
+    Review -->|Continue with R: instructions| Revise["Plan Reviewer calls submit_plan"]
+    Revise --> Render
     Review -->|Continue without revisions| Approve["Validate and hash the approved plan"]
-    Approve --> Tasks["Create ordered tasks with criteria and check policies"]
+    Approve --> Tasks["Task Planner calls submit_task_plan"]
     Tasks --> Validate{"Task plan valid?"}
-    Validate -->|No, attempts remain| Correct["Correct the task plan"]
+    Validate -->|No, attempts remain| Correct["Resubmit in the same session"]
     Correct --> Validate
     Validate -->|No attempts left| Pause["Pause for recovery"]
     Validate -->|Yes| Git["Run Git preflight and checkpoint the plan and tasks"]
     Git -->|First task| Task[["2. Review each task"]]
 ```
 
-The extension prepares configured skills, then saves the request as `Epic.md` under `.pi/epics/runs/<epic-id>/`. All artifact paths below are relative to that run folder. The Scout inspects the repository without changing it. The Planner writes `plan.md` and can request more evidence within `maxScoutRounds` (default 3).
+The extension prepares configured skills, then saves the request as `Epic.md` under `.pi/epics/runs/<epic-id>/`. All artifact paths below are relative to that run folder. The Scout inspects the repository without changing it. The Scout submits evidence through `submit_scout_report`. The Planner calls `submit_plan` with a ready plan or focused questions while Scout rounds remain (`maxScoutRounds` defaults to 3). The extension renders ready plans as editable `plan.md`. This file remains the source for approval and task planning.
+
+The Plan Reviewer also uses `submit_plan` and must supply a complete revision. Validation errors go back to the same agent for up to two corrections. These corrections do not consume Scout rounds. Only successful tool calls establish structured results. Update project-local prompts in `.pi/agents/` that still request assistant JSON or Markdown for these roles. The runtime appends the required tool instruction to local prompts.
 
 **To request a revision**, put an `R:` instruction on its own line or after the text it concerns. For example, add `R: Explain how to verify the empty state.` Save the file and select **Continue**. Review the revision and repeat as needed.
 
-**To approve**, select **Continue** with no remaining `R:` instructions. The extension validates and hashes the plan. The Task Planner creates ordered tasks with acceptance criteria and check policies. Invalid task plans get up to `maxTaskPlanRepairs` corrections (default 2).
+**To approve**, select **Continue** with no remaining `R:` instructions. The extension validates and hashes the plan. The Task Planner creates ordered tasks with acceptance criteria and check policies. It submits the entire manifest through `submit_task_plan`. The extension records each rejection and returns validation errors within the same invocation and timeout. With the default `maxTaskPlanRepairs` of 2, the planner can submit three times. Exhaustion pauses for recovery without saving invalid tasks.
 
 Git preflight checks the worktree and identity, ensures diagnostic artifacts are untracked and updates managed `.gitignore` rules. The extension records the approved plan and tasks in a tagged Git checkpoint.
 
@@ -143,7 +146,7 @@ flowchart TD
 1. **Run required checks.** Fast checks run before full checks. A failed suite blocks later stages. Deferred checks run at the end of the epic.
 2. **Check browser readiness.** When `browser-smoke` or a browser scenario requires it, the extension starts the declared development server and browser, checks readiness and runtime errors, then closes both after browser verification.
 3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It runs commands, scripted browser scenarios and independent browser probes. Human-only obligations wait for your review.
-4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The extension combines open findings, required checks and criterion results into a work queue.
+4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The Reviewer calls `submit_review` for semantic review or `submit_browser_evidence_review` for replacement evidence. Each invocation exposes only its own submission tool and allows two corrections. The reviewer can report incomplete inspection and limitations. The extension combines open findings, required checks and criterion results into a work queue.
 
 ### 3.1 Process repair queue
 

@@ -1,6 +1,14 @@
-import { implementationNote, taskHistory } from '../pi/extensions/epic/task-history.ts'
+import { draftPlan } from './plan-fixture.ts'
+import {
+  implementationNote,
+  taskHistory,
+} from '../pi/extensions/epic/task-history.ts'
 import { randomUUID } from 'node:crypto'
-import { reviewFailures, canRepairReviewedTask, dismissedRepairItemIds } from '../pi/extensions/epic/failure-review.ts'
+import {
+  reviewFailures,
+  canRepairReviewedTask,
+  dismissedRepairItemIds,
+} from '../pi/extensions/epic/failure-review.ts'
 import { failureReviewItems } from '../pi/extensions/epic/dashboard/failure-review-items.ts'
 import { editFailureReview } from '../pi/extensions/epic/dashboard/failure-review-editor.ts'
 import { manualReviewSubmission } from '../pi/extensions/epic/dashboard/manual-review-submission.ts'
@@ -960,7 +968,10 @@ test('reopening an active native snapshot finalizes locally and persists the int
         uncertainties: [],
       },
     }),
-    plan: async (state) => ({ state, result: 'plan' }),
+    plan: async (state) => ({
+      state,
+      result: { status: 'ready', plan: draftPlan },
+    }),
     approvePlan: passthrough,
     reviewPlan: async (state) => ({ state, revised: false }),
     decompose: passthrough,

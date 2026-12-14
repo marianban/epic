@@ -10,4 +10,4 @@ Scout report:
 
 {{reviewInstructionsSection}}
 
-Return only the required plan Markdown. Do not mark it approved.
+Call submit_plan with the structured outcome. The runtime renders plan.md and handles human approval.

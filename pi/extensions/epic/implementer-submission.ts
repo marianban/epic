@@ -1,3 +1,4 @@
+import type { SubmissionContract } from './submission-session.ts'
 import { arr, compile, obj, str } from '@earendil-works/pi-schema'
 import { validateImplementerResult } from './implementer-result.ts'
 import type { ImplementerResult } from './types.ts'
@@ -36,53 +37,17 @@ export function validateSubmission(
   return validateImplementerResult(value, browserSmoke)
 }
 
-/** Only a successful tool execution can commit the original, uncoerced arguments. */
-export class ImplementerSubmission {
-  private pending?: { id: string; args: unknown }
-  private readonly seen = new Set<string>()
-  private readonly browserSmoke: boolean
-  result?: ImplementerResult
-
-  constructor(browserSmoke: boolean) {
-    this.browserSmoke = browserSmoke
-  }
-
-  observe(event: Record<string, unknown>): void {
-    if (
-      event.toolName !== implementerToolName ||
-      (event.type !== 'tool_execution_start' &&
-        event.type !== 'tool_execution_end')
-    )
-      return
-    const id = event.toolCallId
-    if (typeof id !== 'string' || !id || this.result)
-      throw new Error('Invalid or post-terminal implementation submission.')
-    if (event.type === 'tool_execution_start') {
-      if (this.pending || this.seen.has(id))
-        throw new Error('Duplicate or concurrent implementation submission.')
-      this.seen.add(id)
-      this.pending = { id, args: event.args }
-      return
-    }
-    if (this.pending?.id !== id)
-      throw new Error('Implementation submission has no matching call.')
-    const { args } = this.pending
-    this.pending = undefined
-    if (event.isError === true) return
-    const result = event.result
-    const details =
-      result &&
-      typeof result === 'object' &&
-      'details' in result &&
-      result.details
-    if (
-      event.isError !== false ||
-      !details ||
-      typeof details !== 'object' ||
-      !('kind' in details) ||
-      details.kind !== implementerResultKind
-    )
-      throw new Error('Invalid implementation submission acknowledgement.')
-    this.result = validateSubmission(args, this.browserSmoke)
+export function implementationContract(
+  browserSmoke: boolean
+): SubmissionContract<ImplementerResult> {
+  return {
+    toolName: implementerToolName,
+    description:
+      'Finish implementation or repair. Submit a summary and the checks run. Correct validation errors in this session. Call this tool alone as your final action.',
+    schema: implementationSchema(browserSmoke),
+    constrainedSampling: { type: 'json_schema', strict: 'prefer' },
+    maxSubmissions: Infinity,
+    validate: (value) => validateSubmission(value, browserSmoke),
+    acknowledgement: () => ({ kind: implementerResultKind }),
   }
 }

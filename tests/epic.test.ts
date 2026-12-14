@@ -1,3 +1,4 @@
+import { draftPlan } from './plan-fixture.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as fs from 'node:fs/promises'
@@ -82,7 +83,10 @@ function services(): EpicServices {
         uncertainties: [],
       },
     }),
-    plan: async (state) => ({ state, result: 'plan' }),
+    plan: async (state) => ({
+      state,
+      result: { status: 'ready', plan: draftPlan },
+    }),
     approvePlan: passthrough,
     reviewPlan: async (state) => ({ state, revised: false }),
     decompose: passthrough,
@@ -801,4 +805,36 @@ test('malformed child completion output and reason-less escalation fail explicit
       }),
     /failure reason/
   )
+})
+
+test('planner questions trigger focused discovery before human review', async () => {
+  const base = services()
+  const rounds: string[][] = []
+  const actor = createActor(
+    createEpicMachine({
+      ...base,
+      scout: async (state, questions) => {
+        rounds.push(questions ?? [])
+        return base.scout(state)
+      },
+      plan: async (state, report) =>
+        rounds.length === 1
+          ? {
+              state,
+              result: {
+                status: 'needs_more_context',
+                questions: [{ question: 'Where?', reason: 'Find owner' }],
+              },
+            }
+          : base.plan(state, report),
+    }),
+    { input: { state: domain() } }
+  )
+  actor.start()
+  actor.send({ type: 'EPIC.START' })
+  await nextTurn()
+  await nextTurn()
+  assert.deepEqual(rounds, [[], ['Where? (Find owner)']])
+  assert.deepEqual(actor.getSnapshot().value, { planning: 'awaitingReview' })
+  actor.stop()
 })
