@@ -1,3 +1,4 @@
+import { probeFields } from './probe-report.ts'
 import { validateDevServerLaunchSpec } from './dev-server.ts'
 import type { ImplementerResult } from './types.ts'
 
@@ -22,6 +23,7 @@ export function validateImplementerResult(
     browserSmokeRequired
   )
   return {
+    ...probeFields(item.suspectedFaultyProbe),
     summary: item.summary,
     checks: item.checks as string[],
     ...(devServer ? { devServer } : {}),

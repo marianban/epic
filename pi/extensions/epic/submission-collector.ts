@@ -18,6 +18,7 @@ import type { ImplementerResult } from './types.ts'
 export interface SubmissionOptions {
   submission?: SubmissionContext
   browserSmoke?: boolean
+  reportableCommands?: string[]
   acceptancePlan?: AcceptancePlanContext
 }
 export interface SubmissionOutput {
@@ -63,7 +64,7 @@ export function submissionCollector(
   }
   if (browserSmoke !== undefined)
     return collect(
-      new SubmissionSession(implementationContract(browserSmoke)),
+      new SubmissionSession(implementationContract(browserSmoke, options.reportableCommands)),
       (implementation) => ({ implementation }),
       notify
     )

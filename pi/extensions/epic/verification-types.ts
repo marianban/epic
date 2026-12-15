@@ -3,6 +3,7 @@ import type {
   CheckSuiteResult,
   EpicDomainState,
   ReviewResult,
+  ProbeReport,
 } from './types.ts'
 import type { BrowserProbe, RecordedBrowserConclusion } from './browser-evidence-types.ts'
 
@@ -100,6 +101,7 @@ export interface AllowanceGrant {
   afterInvocationId?: string
 }
 export interface ImplementationNote {
+  suspectedFaultyProbe?: ProbeReport
   summary: string
   checks: string[]
 }

@@ -162,7 +162,9 @@ flowchart TD
     Repair --> Checks["Repeat required checks and applicable smoke"]
     Checks -->|Prerequisites pass| Target["Verify the repair and review new evidence"]
     Checks -->|Check fails| Update
-    Target --> Update
+    Target -->|Disputed command still fails and correction available| Correct["Planner corrects the command and the extension reruns it"]
+    Correct --> Update
+    Target -->|Other results| Update
     Update --> Queue
     Queue -->|None| Pending{"Full task pass pending?"}
     Pending -->|Yes| Full["Recheck all criteria and repeat full review"]
@@ -171,6 +173,7 @@ flowchart TD
 ```
 
 - **Current failures** include observed contradictions even when the cause is uncertain. Failed prerequisites take priority. The Implementer investigates the application and the probe, identifies a concrete defect before editing code and supplies evidence for any infrastructure diagnosis.
+- **Suspected faulty commands** can be reported through `submit_implementation` during a criterion repair. Set `suspectedFaultyProbe` to an object with the failed command’s `obligationId` and nonempty `evidence` describing the faulty assertion, independent check and observed result. The tool offers only eligible IDs. If the command still fails on recheck, the Verification Planner receives the evidence and original expectation before another application repair is considered. The investigation counts as one repair. The report alone cannot pass the criterion.
 - **Earlier failures** need fresh evidence after another repair. The extension rechecks every obligation for that criterion before charging a repair. A pass removes the item. A fresh contradiction supplies new repair feedback.
 - **Missing or inconclusive evidence** gets one targeted check per round when eligible. Persistent gaps go to human review. An exhausted [command correction](#acceptance-commands) cannot trigger another retry. New browser conclusions require independent evidence review.
 - **Review findings** keep stable IDs. Reviewers can update, resolve or merge duplicates and leave unrelated findings unassessed. A focused review must assess its target. Only distinct open defects get repair items. Invalid reviews pause verification and preserve open findings.
@@ -191,6 +194,8 @@ Exhausted items remain unresolved while other eligible work continues. An exhaus
 
 ### Acceptance commands
 
+The planner writes each obligation’s `expected` as a plain-language observable result independent of the command. During submission, the extension compiles simple, literal, quoted `node -e` and `node --eval` scripts without executing them. It returns regex syntax errors for correction in the same session. Dynamic patterns, other languages and valid expressions that match unintended text still need runtime verification.
+
 Generated acceptance commands require `commandProtocol` set to `verdict-v1`. After evaluating the assertion, the command writes exactly one JSON object with two fields to stdout. The observation must describe what it measured.
 
 | Result | Exit code | Example stdout |
@@ -200,7 +205,7 @@ Generated acceptance commands require `commandProtocol` set to `verdict-v1`. Aft
 
 Diagnostics go to stderr. Execution errors produce no verdict. Missing, truncated, malformed or contradictory output leaves the assertion inconclusive. The command artifact retains the exit code and bounded, redacted output. Required check suites and browser probes use separate rules.
 
-The Verification Planner gets **one correction per obligation for the same criterion and plan versions** within the task deadline. The extension records the attempt before invoking the planner, preserves the original plan and blocks repository writes during the corrected check. Only the command may change. The expectation stays fixed.
+Execution errors and disputed failures share the same limit. The Verification Planner gets **one correction per obligation for the same criterion and plan versions** within the task deadline. The extension records the attempt before invoking the planner, preserves the original plan and blocks repository writes during the corrected check. Only the command may change. The expectation stays fixed.
 
 Later passes reuse a working correction. A reliable failure enters the repair queue. If correction fails or the replacement becomes inconclusive, the evidence gap remains for human review across retries and resume. Correction uses no implementation repair attempts.
 

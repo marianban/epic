@@ -1,3 +1,4 @@
+import { probeFields } from './probe-report.ts'
 import { redactSecrets } from './tools.ts'
 import type { ImplementationNote, TaskVerificationRecord, VerificationCycle } from './verification-types.ts'
 
@@ -13,7 +14,10 @@ export function implementationNote(result: ImplementationNote): ImplementationNo
   if (!result || typeof result.summary !== 'string' || !result.summary.trim() ||
       !Array.isArray(result.checks) || result.checks.some(c => typeof c !== 'string' || !c.trim()))
     throw new Error('Invalid implementation history entry.')
-  return { summary: redactSecrets(result.summary), checks: result.checks.map(redactSecrets) }
+  return {
+    summary: redactSecrets(result.summary), checks: result.checks.map(redactSecrets),
+    ...probeFields(result.suspectedFaultyProbe),
+  }
 }
 
 function excerpt(value: string, limit: number): string {

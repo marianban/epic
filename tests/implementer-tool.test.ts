@@ -90,3 +90,17 @@ test('parent rejects unmatched, invalid and duplicate implementation submissions
     undefined
   )
 })
+
+test('only eligible command IDs and nonempty probe evidence can be submitted', async t => {
+  const reportableCommands = ['AC5:O1']
+  const report = (obligationId: string, evidence: string) => ({
+    ...result, suspectedFaultyProbe: { obligationId, evidence },
+  })
+  const valid = report('AC5:O1', 'A single escape matches all seven configuration fields.')
+  const run = await runSubmissionTool(t,
+    [[report('other', 'wrong command')], [report('AC5:O1', ' ')], [valid]],
+    implementerToolName, pi => registerImplementerTools(pi, false, reportableCommands),
+    new AgentOutputCollector({ browserSmoke: false, reportableCommands }))
+  assert.equal(run.errors.length, 2)
+  assert.deepEqual(run.output.implementation, valid)
+})

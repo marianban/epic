@@ -332,3 +332,22 @@ test('semantic validation preserves frozen criteria, coverage and execution requ
       PlanValidationError
     )
 })
+
+test('plan submission rejects malformed regex literals without executing JavaScript', async t => {
+  const withCommand = (command: string) => ({
+    ...plan(),
+    obligations: [{
+      id: 'task:O1', criterionId: 'task:AC1', expected: 'The game is visible.',
+      method: 'static', commandProtocol: 'verdict-v1', command,
+    }],
+  })
+  const valid = withCommand(`node -e 'throw Error("must never execute"); /visible/.test("visible")'`)
+  const result = await runPi(t, [
+    [withCommand('node -e "const bad = /[/"')],
+    [withCommand("node --eval 'const bad = /(/'")],
+    [valid],
+  ], 3)
+  assert.equal(result.errors.length, 2)
+  assert.match(JSON.stringify(result.errors), /Invalid regular expression/)
+  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+})

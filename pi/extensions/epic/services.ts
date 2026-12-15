@@ -75,6 +75,7 @@ import { resolveAgentProfile } from './agent-profiles.ts'
 import { currentManualReview } from './manual-review.ts'
 import { prepareTaskHandoff, withTaskHandoff } from './task-handoff.ts'
 import { taskContentFingerprint } from './task-fingerprint.ts'
+import { reportableCommands } from './probe-report.ts'
 import { implementationNote } from './task-history.ts'
 import { getTaskDiff, hashTaskDiff, summarizeDiff } from './diff.ts'
 import {
@@ -425,6 +426,8 @@ export function createEpicServices(
                   'browser-smoke'
                 )
               : undefined,
+          reportableCommands: role === 'implementer' && operation?.repair
+            ? reportableCommands(operation.repair) : undefined,
           acceptancePlan: planning?.context,
           onPlanSubmission: planning?.onSubmission ?? onSubmission,
           onProgress: (message) =>

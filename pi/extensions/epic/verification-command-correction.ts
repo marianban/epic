@@ -1,3 +1,4 @@
+import { priorCorrection } from './probe-report.ts'
 import type { AcceptancePlanInvocation } from './acceptance-plan-session.ts'
 import type { AgentRunResult } from './agents.ts'
 import type { EpicDomainState } from './types.ts'
@@ -111,15 +112,7 @@ export async function verifyPlannedCommand(
       dependencies.maxOutputBytes,
       mode
     )
-  const prior = record.cycles
-    .filter(
-      (c) =>
-        c.plan?.version === plan.version &&
-        c.plan.criterionVersion === plan.criterionVersion
-    )
-    .flatMap((c) => c.commandCorrections ?? [])
-    .reverse()
-    .find((c) => c.obligationId === obligation.id)
+  const prior = priorCorrection(record, plan, obligation.id)
   if (prior && !prior.command) {
     return {
       obligationId: obligation.id,
@@ -151,12 +144,24 @@ export async function verifyPlannedCommand(
     return result
   }
   const original = await run(obligation, 'planned')
-  if (original.outcome !== 'inconclusive') return original
+  const report = record.invocations.find(
+    (i) => i.id === cycle.repairInvocationId
+  )?.implementation?.suspectedFaultyProbe
+  const disputed =
+    original.outcome === 'fail' && report?.obligationId === obligation.id
+  if (original.outcome !== 'inconclusive' && !disputed) return original
+  const diagnostic = disputed
+    ? [
+        original.actual,
+        'Implementer disputes the probe. Check this evidence against the original expectation:',
+        report.evidence,
+      ].join('\n')
+    : original.actual
 
   // Reserve the one correction before invoking the planner, including across interruption.
   const correction: CommandCorrection = {
     obligationId: obligation.id,
-    diagnostic: original.actual,
+    diagnostic,
   }
   cycle.commandCorrections ??= []
   cycle.commandCorrections.push(correction)
@@ -169,7 +174,7 @@ export async function verifyPlannedCommand(
       state,
       plan,
       obligation,
-      original.actual,
+      diagnostic,
       operation,
       dependencies.correctCommand
     )
@@ -181,6 +186,10 @@ export async function verifyPlannedCommand(
       redactSecrets(error instanceof Error ? error.message : String(error))
     return {
       ...original,
+      // The failed measurement remains in cycle.artifacts and cannot substantiate a gap.
+      artifacts: disputed ? [] : original.artifacts,
+      outcome: 'inconclusive',
+      gap: 'inconclusive',
       actual: correction.diagnostic,
       correctionExhausted: true,
     }

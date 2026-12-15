@@ -3,9 +3,13 @@ import { registerSubmissionTool } from './submission-tools.ts'
 import { implementationContract } from './implementer-submission.ts'
 export function registerImplementerTools(
   pi: ExtensionAPI,
-  browserSmoke: boolean
+  browserSmoke: boolean,
+  reportableCommands?: string[]
 ): void {
-  registerSubmissionTool(pi, implementationContract(browserSmoke))
+  registerSubmissionTool(
+    pi,
+    implementationContract(browserSmoke, reportableCommands)
+  )
 }
 export default function implementerTools(pi: ExtensionAPI): void {
   const browserSmoke = process.env.PI_EPIC_BROWSER_SMOKE
@@ -16,5 +20,10 @@ export default function implementerTools(pi: ExtensionAPI): void {
     throw new Error(
       'Implementation submission requires an explicit implementer task context.'
     )
-  registerImplementerTools(pi, browserSmoke === 'true')
+  const ids = process.env.PI_EPIC_REPORTABLE_COMMANDS
+  registerImplementerTools(
+    pi,
+    browserSmoke === 'true',
+    ids === undefined ? undefined : JSON.parse(ids)
+  )
 }

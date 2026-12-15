@@ -431,6 +431,9 @@ export async function runAgent(
   if (profile.thinking) args.push('--thinking', profile.thinking)
   const promptDir = await fs.mkdtemp(path.join(tmpdir(), 'pi-epic-'))
   const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_EPIC_ROLE: role }
+  delete childEnv.PI_EPIC_REPORTABLE_COMMANDS
+  if (options.reportableCommands?.length)
+    childEnv.PI_EPIC_REPORTABLE_COMMANDS = JSON.stringify(options.reportableCommands)
   delete childEnv.PI_EPIC_BROWSER_SMOKE
   if (options.browserSmoke !== undefined)
     childEnv.PI_EPIC_BROWSER_SMOKE = String(options.browserSmoke)

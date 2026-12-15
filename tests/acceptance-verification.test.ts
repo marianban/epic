@@ -1,3 +1,4 @@
+import { reportableCommands } from '../pi/extensions/epic/probe-report.ts'
 import { draftPlan } from './plan-fixture.ts'
 import {
   implementationNote,
@@ -3289,3 +3290,49 @@ test('live criteria follow persisted evidence, retries, repairs and task advance
   })
   assert.deepEqual(completed.epic.criteria, { completed: 5, total: 10, percent: 50 })
 })
+
+for (const corrected of [true, false]) {
+  test(`disputed failure uses one correction and requires fresh evidence (corrected ${corrected})`, async t => {
+    const f = await fixture(t)
+    const obligation = f.plan.obligations[0]
+    const valid = obligation.command
+    const broken = String.raw`node -e 'const ok=/^\\w+$/.test(require("fs").readFileSync("candidate.txt","utf8"));console.log(JSON.stringify({outcome:ok?"pass":"fail", observation:"word check"}));process.exitCode=ok?0:10'`
+    obligation.command = broken
+    await f.store.write(f.record)
+    const evidence = 'Double escaping matches a literal backslash. Reading candidate.txt directly yielded good.'
+    f.dependencies.repair = async (state, feedback, { repair }) => {
+      assert.ok(repair)
+      assert.deepEqual(reportableCommands(repair), [obligation.id])
+      assert.match(feedback, /suspectedFaultyProbe/)
+      const invocation = repair.record.invocations.find(i => i.id === repair.invocationId)
+      assert.ok(invocation)
+      invocation.implementation = implementationNote({
+        summary: 'No code changes', checks: ['Read candidate.txt'],
+        suspectedFaultyProbe: { obligationId: obligation.id, evidence },
+      })
+      return state
+    }
+    const prompts: string[] = []
+    f.dependencies.correctCommand = async (_, prompt) => {
+      prompts.push(prompt)
+      return {
+        role: 'verification-planner', output: '', stderr: '', stdoutLogPath: 'test', exitCode: 0,
+        acceptancePlan: {
+          plan: { ...f.plan, obligations: [{ ...obligation, command: corrected ? valid : broken }] },
+          submissions: [{ callId: '1', accepted: true, issues: [] }], exhausted: false,
+        },
+      }
+    }
+    await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+    const record = await f.store.read()
+    assert.equal(prompts.length, 1)
+    assert.ok(prompts[0].includes(evidence))
+    assert.ok(prompts[0].includes(obligation.expected))
+    assert.equal(record.invocations.length, 1)
+    assert.equal(record.plan?.obligations[0].command, broken)
+    assert.deepEqual(record.cycles.map(c => c.evidence[0].outcome),
+      corrected ? ['fail', 'pass', 'pass'] : ['fail', 'inconclusive', 'inconclusive'])
+    assert.equal(record.report?.readiness, corrected ? 'verified' : 'needs_manual_confirmation')
+    if (corrected) assert.equal(record.cycles[2].evidence[0].reproduction, valid)
+  })
+}

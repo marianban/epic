@@ -212,7 +212,13 @@ export interface DevServerLaunchSpec {
   readySelector: string
 }
 
+export interface ProbeReport {
+  obligationId: string
+  evidence: string
+}
+
 export interface ImplementerResult {
+  suspectedFaultyProbe?: ProbeReport
   summary: string
   checks: string[]
   devServer?: DevServerLaunchSpec
