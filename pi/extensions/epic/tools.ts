@@ -1,3 +1,4 @@
+import { registerProjectChangesTool, listsGitChanges } from './project-changes.ts'
 import * as path from 'node:path'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
@@ -49,6 +50,7 @@ export function redactSecrets(value: string): string {
 export default function epicToolGuard(pi: ExtensionAPI): void {
   const root = process.cwd()
   const role = process.env.PI_EPIC_ROLE ?? 'unknown'
+  registerProjectChangesTool(pi, root, process.env.PI_EPIC_TASK_BASELINE)
   pi.on('tool_call', (event) => {
     const input = event.input as Record<string, unknown>
     const candidate = String(input.file_path ?? input.path ?? '')
@@ -77,6 +79,8 @@ export default function epicToolGuard(pi: ExtensionAPI): void {
     }
     if (event.toolName === 'bash') {
       const command = String(input.command ?? '')
+      if (listsGitChanges(command, false))
+        return { block: true, reason: 'Use inspect_project_changes to list application changes.' }
       if (process.env.PI_EPIC_SANDBOX !== '1')
         return {
           block: true,

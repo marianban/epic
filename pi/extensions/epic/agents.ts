@@ -45,6 +45,7 @@ export interface AgentRunResult extends SubmissionOutput {
   model?: string
 }
 export interface AgentRunOptions extends SubmissionOptions {
+  taskBaselineSha?: string
   packageSkills?: AgentSkills
   onPlanSubmission?: OnPlanSubmission
   agentRunDirectory: string
@@ -362,6 +363,7 @@ export async function runAgent(
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
     throw new Error(`Agent timeout must be a positive integer: ${timeoutMs}`)
   let systemPrompt = await readPrompt(root, profile.systemPromptPath)
+  systemPrompt += '\n\nUse inspect_project_changes for the list of application changes. Do not parse Git status or diff listings. You may still inspect file contents and patches.'
   if (options.packageSkills?.length) {
     if (!profile.tools.includes('read'))
       throw new Error(`${role} needs the read tool for package skills.`)
@@ -391,7 +393,8 @@ export async function runAgent(
     guard,
     '--tools',
     [
-      ...tools,
+      ...tools.filter(tool => tool !== 'inspect_project_changes'),
+      'inspect_project_changes',
       ...(toolName ? [toolName] : []),
       ...(options.bridge
         ? ['browser_verify', 'browser_video_frames', 'browser_conclude']
@@ -431,6 +434,8 @@ export async function runAgent(
   if (profile.thinking) args.push('--thinking', profile.thinking)
   const promptDir = await fs.mkdtemp(path.join(tmpdir(), 'pi-epic-'))
   const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_EPIC_ROLE: role }
+  delete childEnv.PI_EPIC_TASK_BASELINE
+  if (options.taskBaselineSha) childEnv.PI_EPIC_TASK_BASELINE = options.taskBaselineSha
   delete childEnv.PI_EPIC_REPORTABLE_COMMANDS
   if (options.reportableCommands?.length)
     childEnv.PI_EPIC_REPORTABLE_COMMANDS = JSON.stringify(options.reportableCommands)

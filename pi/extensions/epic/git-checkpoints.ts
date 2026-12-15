@@ -165,7 +165,7 @@ export async function resolveGitCommit(root: string, revision: string): Promise<
 export async function inspectApplicationWorktree(root: string): Promise<ApplicationWorktreeStatus> {
   const [headSha, rawStatus] = await Promise.all([
     resolveGitCommit(root, 'HEAD'),
-    git(root, ['status', '--porcelain=v1', '--untracked-files=all', '-z']),
+    git(root, ['--no-optional-locks', 'status', '--porcelain=v1', '--untracked-files=all', '-z']),
   ])
   const changes = parsePorcelainStatus(rawStatus)
     .flatMap(classifyPorcelainEntry)

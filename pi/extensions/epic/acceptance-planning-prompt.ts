@@ -32,6 +32,21 @@ export function scenarioPlanningPrompt(
   }
   const methods = [
     {
+      id: 'example:AC1:O5',
+      criterionId: 'example:AC1',
+      expected: '.gitignore is unchanged.',
+      method: 'project_changes',
+      changeCheck: 'unchanged',
+      paths: ['.gitignore'],
+    },
+    {
+      id: 'example:AC1:O6',
+      criterionId: 'example:AC1',
+      expected: 'All changes are relevant to the task.',
+      method: 'project_changes',
+      changeCheck: 'scope',
+    },
+    {
       id: 'example:AC1:O1',
       criterionId: 'example:AC1',
       expected: 'The counter starts at zero.',

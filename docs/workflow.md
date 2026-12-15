@@ -133,9 +133,9 @@ flowchart TD
     Fast{"Fast checks pass?"} -->|Yes| Full{"Full checks pass?"}
     Full -->|Yes| Browser{"Browser required?"}
     Browser -->|Yes| Ready{"Server and browser ready and smoke checks pass?"}
-    Browser -->|No| Evidence["Collect evidence for all planned criteria"]
+    Browser -->|No| Evidence["Collect project changes, command results and browser evidence"]
     Ready -->|Yes| Evidence
-    Evidence --> Review["Review implementation and raw evidence independently"]
+    Evidence --> Review["Review implementation, change scope and raw evidence independently"]
     Review --> Queue[["3.1 Process repair queue"]]
     Fast -->|No| Queue
     Full -->|No| Queue
@@ -145,7 +145,7 @@ flowchart TD
 
 1. **Run required checks.** Fast checks run before full checks. A failed suite blocks later stages. Deferred checks run at the end of the epic.
 2. **Check browser readiness.** When `browser-smoke` or a browser scenario requires it, the extension starts the declared development server and browser, checks readiness and runtime errors, then closes both after browser verification.
-3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It runs commands, scripted browser scenarios and independent browser probes. Human-only obligations wait for your review.
+3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It collects [project changes](#project-changes) and runs commands, scripted browser scenarios and independent browser probes. Human-only obligations wait for your review.
 4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The Reviewer calls `submit_review` for semantic review or `submit_browser_evidence_review` for replacement evidence. Each invocation exposes only its own submission tool and allows two corrections. The reviewer can report incomplete inspection and limitations. The extension combines open findings, required checks and criterion results into a work queue.
 
 ### 3.1 Process repair queue
@@ -191,6 +191,23 @@ Each repair makes a **full task pass** mandatory. Once eligible work runs out, t
 Each repair invocation uses one attempt. Verification alone costs no repair attempts. All obligations for a criterion share its allowance. Usage survives regressions, full passes and resume. Grouped human repair requests have their own tracked item.
 
 Exhausted items remain unresolved while other eligible work continues. An exhausted required check also defers any verification-only criteria it blocks. A full pass or explicit resume can recheck them once prerequisites permit. A deadline, cancellation or infrastructure problem can send an incomplete report to human review.
+
+### Project changes
+
+Agents use the read-only `inspect_project_changes` tool with no arguments to list application changes. It returns the Git HEAD and individual create, modify and delete entries, including staged, unstaged and untracked files. During a task it compares against the task baseline, including changes already committed since that baseline. Before a task it reports the working tree against HEAD. Both views exclude `.pi/`. Agents can still read patches and run `git diff --check`.
+
+For change-set criteria the Verification Planner uses `method: "project_changes"`. The extension reads Git directly and saves the observed changes with the evidence. It rejects common Git listing commands in acceptance plans, including literal subprocess argument lists. Use a separate obligation for each assertion.
+
+| `changeCheck` | Rule |
+| --- | --- |
+| `changed` | Each listed path has a change. |
+| `unchanged` | No listed path has a change. |
+| `only` | Every change is within the listed paths. Use this only for an explicit restriction in the criterion. |
+| `scope` | The Reviewer assesses whether the changes belong to the task, including necessary repairs. Omit `paths`. |
+
+For the first three checks, supply a nonempty `paths` array of literal repository-relative files or directories. For example, use `{"method":"project_changes","changeCheck":"unchanged","paths":[".gitignore"]}` alongside the obligation ID, criterion ID and expectation. Directory checks include descendants. The advisory `files.expectedChanges` list never establishes a restriction.
+
+A targeted recheck of `scope` also runs semantic review. The Reviewer records one assessment keyed by the exact criterion ID. Missing, ambiguous or pending assessments leave the scope inconclusive. Explicit path checks remain independent of that judgment.
 
 ### Acceptance commands
 
@@ -316,7 +333,7 @@ The extension rejects incompatible state explicitly and performs no automatic mi
 | --- | --- |
 | [Epic state](../pi/extensions/epic/persistence-version.ts) | Schema 14 and machine version 15 |
 | [Task verification ledger](../pi/extensions/epic/verification-store.ts) | Format 4 |
-| [Saved acceptance commands](../pi/extensions/epic/verification-command-verdict.ts) | Every command must declare `commandProtocol: "verdict-v1"`, even in a format 4 ledger |
+| [Saved acceptance commands](../pi/extensions/epic/verification-command-verdict.ts) | Every command must declare `commandProtocol: "verdict-v1"`, even in a format 4 ledger. Saved Git change commands rejected by the validator require a new verification plan using `project_changes`. The extension does not migrate them. |
 | Later tasks | The preceding cumulative handoff must exist |
 | Repair settings | Use `maxRepairsPerItem`. The extension rejects `maxTaskRepairs`, `maxFastRepairs`, `maxFullRepairs` and `maxSemanticRepairs`. |
 

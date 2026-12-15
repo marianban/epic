@@ -1,3 +1,5 @@
+import { listsGitChanges } from './project-changes.ts'
+import { isRepositoryRelativePath } from './review-paths.ts'
 import { compilePlaywrightCode } from './browser-playwright.ts'
 import { regexSyntaxError } from './command-syntax.ts'
 import type { ApprovedCriterion } from './verification-contract.ts'
@@ -149,7 +151,27 @@ export function planSemanticIssues(
       const error = regexSyntaxError(obligation.command)
       if (error) add(`${prefix}.command`, 'invalid_regex', error)
     }
+    if (typeof obligation.command === 'string' && listsGitChanges(obligation.command, true))
+      add(prefix + '.command', 'git_change_command', 'Use method project_changes instead of parsing Git changes.')
     if (!methodKnown) return
+    if (obligation.method === 'project_changes') {
+      for (const key of ['command', 'commandProtocol', 'steps', 'reason'])
+        if (obligation[key] !== undefined)
+          add(prefix + '.' + key, 'unexpected_field', 'Remove this field for project_changes.')
+      if (obligation.changeCheck === undefined)
+        add(prefix + '.changeCheck', 'missing_check', 'Choose changed, unchanged, only or scope.')
+      if (obligation.changeCheck === 'scope') {
+        if (obligation.paths !== undefined)
+          add(prefix + '.paths', 'unexpected_field', 'Scope uses the full task diff, omit paths.')
+      } else if (obligation.paths === undefined)
+        add(prefix + '.paths', 'missing_paths', 'Provide exact repository-relative paths.')
+      else if (Array.isArray(obligation.paths))
+        obligation.paths.forEach((file, i) => {
+          if (!isRepositoryRelativePath(file) || file === '.pi' || file.startsWith('.pi/') || /[*?]/.test(file))
+            add(prefix + '.paths[' + i + ']', 'invalid_path', 'Expected a literal application path outside .pi/.')
+        })
+    } else if (obligation.changeCheck !== undefined || obligation.paths !== undefined)
+      add(prefix, 'unexpected_field', 'changeCheck and paths require method project_changes.')
     if (
       obligation.method === 'automated' &&
       obligation.command === undefined &&

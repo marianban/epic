@@ -1,3 +1,4 @@
+import { validateVerificationPlan } from './verification-plan.ts'
 import { assertCommandProtocol } from './verification-command-verdict.ts'
 import { implementationNote } from './task-history.ts'
 import { validateFindingHistory } from './finding-reconciliation.ts'
@@ -57,6 +58,8 @@ export class VerificationStore {
     )
       throw new Error('Invalid task verification ledger.')
     value.plan?.obligations.forEach(assertCommandProtocol)
+    if (value.plan?.obligations.some(o => o.method === 'project_changes'))
+      validateVerificationPlan(value.plan, value.criteria, value.criterionVersion)
     validateFindingHistory(value.findings, value.findingReviews)
     validateManualReviews(value)
     validateFailureDecisions(value)
@@ -80,6 +83,11 @@ export class VerificationStore {
               !entry.command.trim() || entry.command.trim() === original.command.trim()))
         })
       )) throw new Error('Invalid persisted verification command correction.')
+      for (const correction of cycle.commandCorrections ?? []) {
+        const original = cycle.plan?.obligations.find(o => o.id === correction.obligationId)
+        if (original && correction.command)
+          assertCommandProtocol({ ...original, command: correction.command })
+      }
       if (cycle.review) validateReviewResult(cycle.review)
       if (!['initial_full', 'targeted', 'final_full'].includes(cycle.kind) ||
           typeof cycle.completed !== 'boolean' || !Number.isSafeInteger(cycle.candidateRevision) || cycle.candidateRevision < 0 ||

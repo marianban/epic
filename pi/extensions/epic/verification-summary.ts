@@ -59,6 +59,7 @@ export function summarizeVerificationCycle(cycle: VerificationCycle) {
     kind: cycle.kind,
     target: cycle.target,
     candidateRevision: cycle.candidateRevision,
+    scopeChecks: cycle.plan?.obligations.filter(o => o.changeCheck === 'scope'),
     checks: [cycle.fast, cycle.full]
       .filter((s) => s !== undefined)
       .map(summarizeCheckSuite),

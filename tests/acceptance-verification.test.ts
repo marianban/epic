@@ -3345,3 +3345,70 @@ for (const corrected of [true, false]) {
     if (corrected) assert.equal(record.cycles[2].evidence[0].reproduction, valid)
   })
 }
+
+async function projectChangeFixture(t: TestContext) {
+  const f = await fixture(t, 0)
+  const git = (...args: string[]) => exec('git', args, { cwd: f.root })
+  await fs.writeFile(path.join(f.root, '.gitignore'), 'node_modules/\n')
+  await git('add', '.')
+  await git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'baseline')
+  f.state.taskBaselineSha = (await git('rev-parse', 'HEAD')).stdout.trim()
+  await fs.mkdir(path.join(f.root, 'public'))
+  await fs.writeFile(path.join(f.root, 'public/favicon.svg'), '<svg/>')
+  f.plan.obligations = [
+    { id: 'ignore', criterionId: 'T1:AC1', expected: 'Keep ignore rules', method: 'project_changes', changeCheck: 'unchanged', paths: ['.gitignore'] },
+    { id: 'scope', criterionId: 'T1:AC1', expected: 'Only relevant changes', method: 'project_changes', changeCheck: 'scope' },
+  ]
+  await f.store.write(f.record)
+  return f
+}
+
+test('project changes exclude epic artifacts and accept a reviewed repair outside anticipated paths', async t => {
+  const f = await projectChangeFixture(t)
+  const review = f.dependencies.review
+  f.dependencies.review = async (...args) => {
+    const result = await review(...args)
+    result.result.acceptanceCriteria.push({ criterion: 'T1:AC1', status: 'met', evidence: 'Favicon fixes the smoke finding.' })
+    return result
+  }
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const { report, cycles } = await f.store.read()
+  assert.equal(report?.readiness, 'verified')
+  assert.deepEqual(cycles[0].evidence.map(e => e.outcome), ['pass', 'pass'])
+  const artifact = JSON.parse(await fs.readFile(cycles[0].evidence[1].artifacts[0], 'utf8'))
+  assert.deepEqual(artifact.snapshot.changes, [{ path: 'public/favicon.svg', kind: 'create' }])
+  assert.match(artifact.actual, /Favicon fixes/)
+})
+
+test('explicit path failures survive missing scope assessments', async t => {
+  const f = await projectChangeFixture(t)
+  await fs.appendFile(path.join(f.root, '.gitignore'), 'dist/\n')
+  f.plan.obligations.push(
+    { id: 'public', criterionId: 'T1:AC1', expected: 'Asset changed', method: 'project_changes', changeCheck: 'changed', paths: ['public'] },
+    { id: 'only', criterionId: 'T1:AC1', expected: 'Only public', method: 'project_changes', changeCheck: 'only', paths: ['public'] },
+  )
+  await f.store.write(f.record)
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const { cycles, report } = await f.store.read()
+  assert.equal(report?.readiness, 'issues_remaining')
+  assert.deepEqual(Object.fromEntries(cycles[0].evidence.map(e => [e.obligationId, e.outcome])), {
+    ignore: 'fail', scope: 'inconclusive', public: 'pass', only: 'fail',
+  })
+})
+
+test('missing scope assessment requires another review and cannot pass on Git evidence alone', async t => {
+  const f = await projectChangeFixture(t)
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const { cycles, report } = await f.store.read()
+  assert.notEqual(report?.readiness, 'verified')
+  assert.equal(cycles[1].kind, 'targeted')
+  assert.equal(f.calls.filter(c => c === 'review').length, 2)
+  assert.ok(!f.calls.includes('repair'))
+})
+
+test('saved generated Git change commands are diagnosed without migration', async t => {
+  const f = await fixture(t)
+  f.plan.obligations[0].command = 'node -e \'require("child_process").execFileSync("git",["status","--short"])\''
+  await f.store.write(f.record)
+  await assert.rejects(f.store.read(), /Incompatible Git change command.*project_changes/)
+})

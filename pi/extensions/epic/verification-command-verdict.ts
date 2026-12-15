@@ -1,3 +1,4 @@
+import { listsGitChanges } from './project-changes.ts'
 import { redactSecrets } from './tools.ts'
 import type {
   AcceptanceEvidence,
@@ -9,6 +10,8 @@ export const commandInstructions = `Write expected as a plain-language observabl
 export function assertCommandProtocol(
   obligation: VerificationObligation
 ): void {
+  if (obligation.command && listsGitChanges(obligation.command, true))
+    throw new Error('Incompatible Git change command for ' + obligation.id + '. A new verification plan using project_changes is required. No migration was applied.')
   if (
     obligation.command !== undefined &&
     obligation.commandProtocol !== 'verdict-v1'

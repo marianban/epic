@@ -411,6 +411,7 @@ export function createEpicServices(
           submission,
           packageSkills,
           repositoryRoot: state.repositoryRoot,
+          taskBaselineSha: state.taskBaselineSha,
           agentRunDirectory,
           role,
           prompt,

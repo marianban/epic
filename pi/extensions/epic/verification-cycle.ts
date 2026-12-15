@@ -1,3 +1,4 @@
+import { collectProjectChanges, verifyProjectChanges } from './verification-project-changes.ts'
 import { taskHistory } from './task-history.ts'
 import { findingReviewContext, reconcileFindings } from './finding-reconciliation.ts'
 import * as path from 'node:path'
@@ -33,6 +34,8 @@ export async function executeVerificationCycle(
   let state = initial
   const { identity, plan } = cycle
   if (!plan) throw new Error('Verification cycle requires an explicit plan.')
+  const scopes = plan.obligations.filter(o => o.method === 'project_changes' && o.changeCheck === 'scope')
+  let snapshot: Awaited<ReturnType<typeof collectProjectChanges>> | undefined
   const root = path.dirname(store.file)
   const { signal } = operation
   const errorText = (error: unknown) =>
@@ -136,7 +139,10 @@ export async function executeVerificationCycle(
               attempt: cycle.attempt,
               identity,
             }
-          else if (obligation.steps && browser)
+          else if (obligation.method === 'project_changes') {
+            snapshot ??= await collectProjectChanges(state)
+            result = await verifyProjectChanges(state, snapshot, obligation, identity, cycle.attempt, undefined)
+          } else if (obligation.steps && browser)
             result = await browser.scenario(obligation, obligation.steps)
           else if (obligation.command)
             result = await retry(() =>
@@ -349,7 +355,7 @@ export async function executeVerificationCycle(
         })
       }
     }
-    if (cycle.kind !== 'targeted' || cycle.target?.kind === 'semantic')
+    if (cycle.kind !== 'targeted' || cycle.target?.kind === 'semantic' || scopes.length)
       try {
         operation.remainingMs()
         const context = findingReviewContext(record.findings, cycle.target?.kind === 'semantic' ? cycle.target.id.slice('review:'.length) : undefined)
@@ -358,6 +364,16 @@ export async function executeVerificationCycle(
         )
         state = reviewed.state
         cycle.review = await acceptReview(reviewed.result, context, 'semantic')
+        if (snapshot && scopes.length) {
+          const results = []
+          for (const obligation of scopes)
+            results.push(await verifyProjectChanges(state, snapshot, obligation, identity, cycle.attempt, cycle.review))
+          const scoped = await validateAcceptanceEvidence(results, { ...plan, obligations: scopes }, identity, cycle.attempt, root)
+          cycle.problems.push(...obligationProblems(scoped.problems, plan))
+          cycle.evidence = cycle.evidence.filter(e => !scopes.some(o => o.id === e.obligationId))
+          cycle.evidence.push(...scoped.evidence)
+          cycle.artifacts.push(...scoped.evidence.flatMap(e => e.artifacts))
+        }
         if (state.lastReviewResultPath)
           cycle.artifacts.push(state.lastReviewResultPath)
       } catch (error) {

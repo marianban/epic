@@ -127,6 +127,7 @@ export const verificationMethodSchema = oneOf([
   'automated',
   'agent_browser',
   'static',
+  'project_changes',
   'human_only',
 ])
 export const verificationObligationSchema = obj(
@@ -135,6 +136,8 @@ export const verificationObligationSchema = obj(
     criterionId: text,
     expected: text,
     method: verificationMethodSchema,
+    changeCheck: opt(oneOf(['changed', 'unchanged', 'only', 'scope'])),
+    paths: opt(arr(text, { minItems: 1 })),
     command: opt(text),
     commandProtocol: opt(lit('verdict-v1')),
     steps: opt(arr(browserStepSchema, { minItems: 1 })),
