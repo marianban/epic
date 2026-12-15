@@ -10,7 +10,7 @@ test('configuration resolves documented defaults once at the composition boundar
   try {
     assert.deepEqual(await resolveEpicConfiguration(root), {
       inspector: { enabled: false, port: 8080, autoOpen: true },
-      agentTimeoutMs: 300_000,
+      agentTimeoutMs: 900_000,
       commandTimeoutMs: 120_000,
       maxOutputBytes: 20_000,
       maxScoutRounds: 3,

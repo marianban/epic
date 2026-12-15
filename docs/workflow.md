@@ -91,7 +91,7 @@ The Plan Reviewer also uses `submit_plan` and must supply a complete revision. V
 
 **To request a revision**, put an `R:` instruction on its own line or after the text it concerns. For example, add `R: Explain how to verify the empty state.` Save the file and select **Continue**. Review the revision and repeat as needed.
 
-**To approve**, select **Continue** with no remaining `R:` instructions. The extension validates and hashes the plan. The Task Planner creates ordered tasks with acceptance criteria and check policies. It submits the entire manifest through `submit_task_plan`. The extension records each rejection and returns validation errors within the same invocation and timeout. With the default `maxTaskPlanRepairs` of 2, the planner can submit three times. Exhaustion pauses for recovery without saving invalid tasks.
+**To approve**, select **Continue** with no remaining `R:` instructions. The extension validates and hashes the plan. The Task Planner creates ordered tasks with acceptance criteria and check policies. It submits the entire manifest through `submit_task_plan`. The extension records each rejection and returns validation errors within the same invocation and timeout. The shared agent timeout (`agentTimeoutMs`) defaults to 15 minutes. Plan approval and task decomposition share that time limit. With the default `maxTaskPlanRepairs` of 2, the planner can submit three times. Exhaustion pauses for recovery without saving invalid tasks.
 
 Git preflight checks the worktree and identity, ensures diagnostic artifacts are untracked and updates managed `.gitignore` rules. The extension records the approved plan and tasks in a tagged Git checkpoint.
 
