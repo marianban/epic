@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { compile } from '@earendil-works/pi-schema'
-import { runSubmissionTool } from './submission-tool-fixture.ts'
+import { runSubmissionTool, type ScriptedTurn } from './submission-tool-fixture.ts'
 import { registerAcceptancePlannerTools } from '../pi/extensions/epic/acceptance-planner-tools.ts'
 import {
   AcceptancePlanSession,
@@ -55,7 +55,7 @@ function malformed(): Record<string, unknown> {
   }
 }
 
-function runPi(t: TestContext, script: Record<string, unknown>[][], maxSubmissions: number) {
+function runPi(t: TestContext, script: ScriptedTurn[], maxSubmissions: number) {
   const planning = { ...context, maxSubmissions }
   return runSubmissionTool(t, script, 'submit_acceptance_plan',
     pi => registerAcceptancePlannerTools(pi, planning), new AgentOutputCollector({ acceptancePlan: planning }))
@@ -80,8 +80,29 @@ test('Pi schema rejections are corrected in the same session without constrained
   assert.equal(tool.constrainedSampling, false)
 })
 
+test('a planner reminder preserves the single submission allowance', async t => {
+  const result = await runPi(t, [{ stopReason: 'stop', text: '' }, [plan()]], 1)
+  assert.equal(result.requests, 2)
+  assert.equal(result.reminders.length, 1)
+  assert.match(result.reminders[0], /submit_acceptance_plan/)
+  assert.equal(result.output.acceptancePlan?.submissions.length, 1)
+  assert.deepEqual(result.output.acceptancePlan?.plan, plan())
+})
+
+test('a planner that ignores the reminder still reports an empty session for retry', async t => {
+  const stop = { stopReason: 'stop', text: '' } as const
+  const result = await runPi(t, [stop, stop], 1)
+  assert.equal(result.requests, 2)
+  assert.equal(result.reminders.length, 1)
+  assert.equal(result.output.failureReason, undefined)
+  assert.deepEqual(result.output.acceptancePlan?.submissions, [])
+  assert.equal(result.output.acceptancePlan?.plan, undefined)
+  assert.equal(result.output.acceptancePlan?.exhausted, false)
+})
+
 test('zero repairs stops after a Pi pre-execution rejection', async (t) => {
   const result = await runPi(t, [[malformed()], [plan()]], 1)
+  assert.deepEqual(result.reminders, [])
   assert.equal(result.requests, 1, JSON.stringify(result.output.acceptancePlan))
   assert.equal(result.output.acceptancePlan?.exhausted, true)
   assert.equal(result.output.acceptancePlan?.plan, undefined)

@@ -20,10 +20,14 @@ import {
 } from '@earendil-works/pi-coding-agent'
 import type { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
 
+export type ScriptedTurn =
+  | Record<string, unknown>[]
+  | { stopReason: 'stop' | 'length' | 'error' | 'aborted'; text: string }
+
 /** Real Pi lifecycle, deterministic model responses, no provider/network/schema enforcement. */
 export async function runSubmissionTool(
   t: TestContext,
-  script: Record<string, unknown>[][],
+  script: ScriptedTurn[],
   toolName: string,
   register: (pi: ExtensionAPI) => void,
   collector: AgentOutputCollector
@@ -82,6 +86,22 @@ export async function runSubmissionTool(
       inputs.push(structuredClone(input))
       const args = script[inputs.length - 1]
       assert.ok(args, 'Unexpected additional model request')
+      if (!Array.isArray(args)) {
+        message.stopReason = args.stopReason
+        message.content = [{ type: 'text', text: args.text }]
+        if (args.stopReason === 'error' || args.stopReason === 'aborted') {
+          message.errorMessage = args.text
+          result.push({
+            type: 'error',
+            reason: args.stopReason,
+            error: message,
+          })
+        } else {
+          result.push({ type: 'done', reason: args.stopReason, message })
+        }
+        result.end(message)
+        return result
+      }
       message.content = args.map((arguments_, index) => ({
         type: 'toolCall',
         id: `call-${inputs.length}-${index}`,
@@ -127,12 +147,25 @@ export async function runSubmissionTool(
     },
   })
   const errors: string[] = []
+  const reminders: string[] = []
   session.subscribe((event) => {
     collector.append(Buffer.from(JSON.stringify(event) + '\n'))
+    if (
+      event.type === 'entry_appended' &&
+      event.entry.type === 'custom_message' &&
+      event.entry.customType === 'epic-submission-reminder'
+    )
+      reminders.push(String(event.entry.content))
     if (event.type === 'tool_execution_end' && event.isError)
       errors.push(JSON.stringify(event.result.content))
   })
   await session.prompt('Submit the result.')
   assert.deepEqual(hookErrors, [])
-  return { output: collector.finish(), requests: inputs.length, errors, inputs }
+  return {
+    output: collector.finish(),
+    requests: inputs.length,
+    errors,
+    inputs,
+    reminders,
+  }
 }

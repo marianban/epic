@@ -37,4 +37,32 @@ export function registerSubmissionTool<T>(
     // Also stops batches after pre-execution validation errors exhaust the allowance.
     if (session.terminal) ctx.abort()
   })
+
+  // Only a normal stop can be an omission. Leave retries and queued work to Pi.
+  let reminded = false
+  pi.on('agent_before_settle', (event) => {
+    const last = event.context.llmMessages.at(-1)
+    if (
+      reminded ||
+      !session.awaitingSubmission ||
+      event.outcome !== 'completed' ||
+      event.continue ||
+      event.context.pendingMessages.length ||
+      last?.role !== 'assistant' ||
+      last.stopReason !== 'stop'
+    )
+      return
+    reminded = true
+    return {
+      entries: [
+        {
+          type: 'custom_message',
+          customType: 'epic-submission-reminder',
+          display: false,
+          content: `No submission was accepted. Call ${contract.toolName} alone now with the complete result of your work. Use the existing evidence and correct any validation errors. Do not repeat completed work or invent results. Assistant text cannot submit the result.`,
+        },
+      ],
+      continue: true,
+    }
+  })
 }

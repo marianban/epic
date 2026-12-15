@@ -5,6 +5,7 @@
 - When diagnosing an issue, if it is caused by or reveals an epic/extension compatibility problem, clearly inform the user about that compatibility issue, including the affected versions or state when known, before proposing remediation.
 - avoid generic entrypoints like index.ts.
 - Prefer thin orchestration/composition modules. Extract distinct concerns into modules.
+- Agents requiring a final structured submission must use `registerSubmissionTool` and the matching parent-side submission collector.
 - Use fail-fast behavior. Surface errors explicitly instead of silently ignoring invalid states.
 - Provide required constructor/service/function parameters explicitly; avoid hidden defaults for clocks, timeouts, and operational dependencies.
 - Compute or inject operational values at composition/call sites; avoid conditional fallback initialization inside application code.

@@ -56,6 +56,12 @@ flowchart TD
     Save -->|More tasks| Task
 ```
 
+### Required agent submissions
+
+The Scout, Planner, Plan Reviewer, Task Planner, Verification Planner, Implementer and Reviewer finish by calling a required `submit_*` tool. If one stops normally with empty output or prose before the tool accepts a result, Pi sends **one reminder per invocation** naming the required tool. The agent continues in the same session with its existing context and deadline. The run log records an `epic-submission-reminder` entry.
+
+The reminder consumes no submission or repair attempt. The next tool call still counts and must pass validation. A second omission follows the role’s existing failure or retry rules. Cancellation, provider errors, output limits and exhausted submissions skip the reminder. The Task Reviewer and Handoff Writer return text, and the browser Verifier records individual conclusions, so these roles keep their own completion checks.
+
 ## 1. Start and review the plan
 
 Run `/epic <epic>` from the project root with no active epic. Use an existing Git worktree with a configured Git identity. Project settings live in `.pi/epic.config.json`. See the [configuration example](../pi/epic.config.example.json) and [optional package skills](#package-skills).
@@ -104,7 +110,9 @@ flowchart TD
     Validate -->|No, attempts remain| Correct["Correct the reported errors"]
     Correct --> Submit
     Validate -->|No attempts left| Pause["Pause for recovery"]
-    Plan -->|No submission| Retry{"Automatic retries left?"}
+    Plan -->|Normal stop without submission| Remind["Remind once in the same session"]
+    Remind -->|Calls tool| Submit
+    Remind -->|Still no call| Retry{"Automatic retries left?"}
     Retry -->|Yes| Fresh["Start a fresh session with a submission reminder"]
     Fresh --> Plan
     Retry -->|No| Pause
@@ -119,7 +127,7 @@ An independent Verification Planner submits a complete set of scenarios through 
 
 - The planner receives all errors it can address together. Checks that depend on malformed inputs wait until those inputs are valid.
 - One session allows `1 + maxAcceptancePlanRepairs` submissions within the agent timeout, including calls Pi rejects before execution. The default and example configuration allow **4 repairs** (**5 total submissions**).
-- If the planner finishes successfully without calling `submit_acceptance_plan`, the extension starts a fresh session with the same frozen criteria and a reminder to use the tool. A plan written in chat alone counts as no submission. By default, `maxAcceptancePlanRetries` allows **2 retries** (**3 sessions** total). Set it to `0` to pause immediately. Empty sessions consume no submission repairs.
+- If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria. By default, `maxAcceptancePlanRetries` allows **2 retries** (**3 sessions** total). Setting it to `0` disables fresh sessions while retaining the same-session reminder. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
 
 The extension saves the validated plan before the sandboxed Implementer makes changes. For both initial work and repairs, the Implementer finishes by calling `submit_implementation` with a summary and the checks run. Browser-smoke tasks also require a development server launch specification. The tool reports validation errors in the same session. Only a successful, locally validated submission completes this step.

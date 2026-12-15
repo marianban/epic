@@ -10,13 +10,13 @@ import {
   type SubmissionContext,
 } from '../pi/extensions/epic/submission-invocation.ts'
 import { registerSubmissionTool } from '../pi/extensions/epic/submission-tools.ts'
-import { runSubmissionTool } from './submission-tool-fixture.ts'
+import { runSubmissionTool, type ScriptedTurn } from './submission-tool-fixture.ts'
 import type { TestContext } from 'node:test'
 
 function run(
   t: TestContext,
   submission: SubmissionContext,
-  script: Record<string, unknown>[][]
+  script: ScriptedTurn[]
 ) {
   const contract = resolveSubmission(submission)
   return runSubmissionTool(
@@ -35,12 +35,48 @@ const review = {
   reconciliation: [],
 }
 const context = { findings: [], targetId: undefined }
+test('a reviewer can recover after a rejection and a prose-only stop', async t => {
+  const result = await run(t, { kind: 'review', context }, [
+    [{ ...review, passed: false }],
+    { stopReason: 'stop', text: 'Finished reviewing.' },
+    [review],
+  ])
+  assert.equal(result.errors.length, 1)
+  assert.equal(result.reminders.length, 1)
+  assert.match(result.reminders[0], /submit_review/)
+  assert.equal(result.requests, 3)
+  assert.deepEqual(result.output.submission, { kind: 'review', value: review })
+  assert.equal(result.output.failureReason, undefined)
+})
+
+test('a second omission fails without another reminder or accepting prose', async t => {
+  const stop = { stopReason: 'stop', text: JSON.stringify(review) } as const
+  const result = await run(t, { kind: 'review', context }, [stop, stop])
+  assert.equal(result.requests, 2)
+  assert.equal(result.reminders.length, 1)
+  assert.equal(result.output.submission, undefined)
+  assert.match(result.output.failureReason ?? '', /without a successful submit_review/)
+})
+
+for (const stopReason of ['error', 'aborted', 'length'] as const) {
+  test(`submission reminder skips ${stopReason}`, async t => {
+    const result = await run(t, { kind: 'review', context }, [
+      { stopReason, text: 'Interrupted' },
+    ])
+    assert.equal(result.requests, 1)
+    assert.deepEqual(result.reminders, [])
+    assert.equal(result.output.submission, undefined)
+    assert.ok(result.output.failureReason)
+  })
+}
+
 test('semantic review rejects invalid verdicts and stops the batch on success', async (t) => {
   const result = await run(t, { kind: 'review', context }, [
     [{ ...review, passed: false }],
     [review, review],
   ])
   assert.equal(result.requests, 2)
+  assert.deepEqual(result.reminders, [])
   assert.match(result.errors[0], /remainingCorrections/)
   assert.deepEqual(result.output.submission, { kind: 'review', value: review })
   assert.equal(result.output.failureReason, undefined)

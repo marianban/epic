@@ -54,6 +54,9 @@ export class SubmissionSession<T> {
   get terminal() {
     return !!this.value || this.exhausted
   }
+  get awaitingSubmission() {
+    return !this.terminal && !this.pending
+  }
   validate(value: unknown) {
     try {
       return this.contract.validate(value)

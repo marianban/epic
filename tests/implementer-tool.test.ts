@@ -45,6 +45,29 @@ for (const browser of [false, true]) {
   })
 }
 
+test('empty repair response gets one reminder with the original submission tools and context', async t => {
+  const reportableCommands = ['AC5:O1']
+  const repair = {
+    summary: 'No application changes needed.',
+    checks: ['Compared project changes with the task baseline.'],
+    devServer,
+    suspectedFaultyProbe: { obligationId: 'AC5:O1', evidence: 'Only the probe includes engine artifacts.' },
+  }
+  const run = await runSubmissionTool(
+    t, [{ stopReason: 'stop', text: '' }, [repair]], implementerToolName,
+    pi => registerImplementerTools(pi, true, reportableCommands),
+    new AgentOutputCollector({ browserSmoke: true, reportableCommands })
+  )
+  assert.equal(run.requests, 2)
+  assert.equal(run.reminders.length, 1)
+  assert.match(run.reminders[0], /submit_implementation/)
+  const continued = run.inputs[1].messages
+  assert.deepEqual(continued.slice(0, run.inputs[0].messages.length), run.inputs[0].messages)
+  assert.ok(JSON.stringify(continued.at(-1)).includes(run.reminders[0]))
+  assert.deepEqual(run.output.implementation, repair)
+  assert.equal(run.output.failureReason, undefined)
+})
+
 test('even valid assistant JSON cannot submit an implementation', () => {
   const collector = new AgentOutputCollector({ browserSmoke: false })
   collector.append(
