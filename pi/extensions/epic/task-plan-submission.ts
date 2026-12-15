@@ -39,7 +39,7 @@ export function taskPlanContract(context: TaskPlanContext) {
         context.finalAvailableChecks
       )
       const ids = new Set<string>()
-      tasks.forEach(({ id, requiredChecks, deferredChecks }, i) => {
+      tasks.forEach(({ id, acceptanceCriteria, requiredChecks, deferredChecks }, i) => {
         function reject(field: string, message: string) {
           issues.push({
             path: 'tasks[' + i + '].' + field,
@@ -49,6 +49,13 @@ export function taskPlanContract(context: TaskPlanContext) {
         }
         if (ids.has(id)) reject('id', 'Duplicate task ID ' + id)
         ids.add(id)
+        const criteria = new Map<string, number>()
+        acceptanceCriteria.forEach((criterion, index) => {
+          const key = criterion.trim()
+          const first = criteria.get(key)
+          if (first === undefined) criteria.set(key, index)
+          else reject(`acceptanceCriteria[${index}]`, `Duplicate of acceptanceCriteria[${first}].`)
+        })
         const required = new Set(requiredChecks)
         if (required.size !== requiredChecks.length)
           reject('requiredChecks', 'Task contains duplicate required checks.')

@@ -149,7 +149,7 @@ test('structured observations and a discriminating self-check are required befor
     const legacy = { ...f.conclusion, [missing]: undefined } as unknown as BrowserConclusion
     await assert.rejects(f.conclude(legacy), /Incompatible browser conclusion/)
   }
-  await assert.rejects(f.conclude({ ...f.conclusion, observations: [] }), /structured observations/)
+  await assert.rejects(f.conclude({ ...f.conclusion, observations: [] }), /structured observations.*Missing evidence IDs: before, after\./)
   for (const field of ['target', 'targetIdentity', 'evidenceId', 'property', 'value'] as const)
     await assert.rejects(f.conclude({
       ...f.conclusion,
@@ -166,7 +166,7 @@ test('structured observations and a discriminating self-check are required befor
     ...f.conclusion,
     observations: [{ ...f.conclusion.observations[0], evidenceId: 'uncited-image' }],
   }), /must reference cited evidence/)
-  await assert.rejects(f.conclude({ ...f.conclusion, observations: f.conclusion.observations.slice(0, 1) }), /every cited/)
+  await assert.rejects(f.conclude({ ...f.conclusion, observations: f.conclusion.observations.slice(0, 1) }), /Missing evidence IDs: after\./)
   const result = await f.conclude(f.conclusion)
   assert.deepEqual(result.conclusion?.observations, f.conclusion.observations)
   assert.deepEqual(result.conclusion?.selfCheck, f.conclusion.selfCheck)
@@ -355,6 +355,10 @@ test('capture counts, intervals and held-key/wait steps are validated', () => {
   }
   validateBrowserStep({ action: 'hold', keys: ['ArrowRight', 'Space'], durationMs: 0 }, 'step')
   validateBrowserStep({ action: 'playwright', code: 'return await page.title();' }, 'step')
+  assert.throws(
+    () => validateBrowserStep({ action: 'playwright', code: 'return (' }, 'steps[2]'),
+    /steps\[2\]\.code:/
+  )
   assert.throws(
     () =>
       validateCaptureBudget(

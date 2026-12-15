@@ -3,7 +3,9 @@ import { contract, text } from './submission-contract.ts'
 import { validateReconciliation } from './finding-reconciliation.ts'
 import type { FindingReviewContext } from './verification-types.ts'
 import { validateBrowserInspection } from './browser-evidence-review.ts'
+import { PlanValidationError } from './plan-validation-error.ts'
 
+const line = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })
 const reviewSchema = obj({
   passed: bool(),
   summary: text,
@@ -34,8 +36,8 @@ const reviewSchema = obj({
       severity: oneOf(['blocker', 'major', 'minor', 'suggestion']),
       category: text,
       file: opt(text),
-      lineStart: opt(int()),
-      lineEnd: opt(int()),
+      lineStart: opt(line),
+      lineEnd: opt(line),
       symbol: opt(text),
       message: text,
       failureScenario: text,
@@ -45,6 +47,22 @@ const reviewSchema = obj({
     })
   ),
 })
+function validateRanges(
+  findings: { lineStart?: number; lineEnd?: number }[],
+  path: string
+) {
+  const issues = findings.flatMap(({ lineStart, lineEnd }, index) =>
+    lineStart !== undefined && lineEnd !== undefined && lineEnd < lineStart
+      ? [{
+          path: `${path}[${index}].lineEnd`,
+          code: 'invalid_range',
+          message: 'lineEnd must be greater than or equal to lineStart.',
+        }]
+      : []
+  )
+  if (issues.length) throw new PlanValidationError(issues)
+}
+
 export function reviewContract(context: FindingReviewContext) {
   return contract({
     toolName: 'submit_review',
@@ -53,6 +71,7 @@ export function reviewContract(context: FindingReviewContext) {
     maxSubmissions: 3,
     constrainedSampling: false,
     validate(value) {
+      validateRanges(value.findings, 'findings')
       validateReconciliation(context.findings, context, value, true)
     },
   })
@@ -70,6 +89,7 @@ export function evidenceContract(context: FindingReviewContext, ids: string[]) {
     maxSubmissions: 3,
     constrainedSampling: false,
     validate(value) {
+      validateRanges(value.result.findings, 'result.findings')
       validateBrowserInspection(value, ids)
       validateReconciliation(context.findings, context, value.result, true)
     },

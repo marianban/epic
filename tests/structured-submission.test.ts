@@ -137,6 +137,22 @@ test('Pi corrects malformed plan outcomes and accepts focused questions within t
   assert.throws(() => last.validate('# Implementation Plan'))
   assert.deepEqual(last.validate(ready), ready)
 })
+test('plan submissions identify each absolute or traversing scope path', () => {
+  const contract = resolveSubmission(draft)
+  const scope = {
+    read: ['src/', '/outside'],
+    modify: ['src/../../outside'],
+    create: ['C:\\outside'],
+    delete: ['`..\\outside`'],
+  }
+  assert.throws(
+    () => contract.validate({ ...ready, plan: { ...draftPlan, scope } }),
+    /plan\.scope\.read\[1\].*modify\[0\].*create\[0\].*delete\[0\]/s
+  )
+  const safe = { ...draftPlan.scope, read: ['./src/', 'src/a..b'] }
+  assert.doesNotThrow(() => contract.validate({ ...ready, plan: { ...draftPlan, scope: safe } }))
+})
+
 test('plan verification preserves shell continuations in fenced list items', () => {
   const markdown = renderPlan({
     ...draftPlan,
@@ -265,6 +281,17 @@ test('review contracts enforce safe paths, nested verdicts and reconciliation be
     /Focused/
   )
   const value = { ...review, passed: false, findings: [finding] }
+  const range = (lineStart: number, lineEnd: number) => ({
+    ...value, findings: [{ ...finding, lineStart, lineEnd }],
+  })
+  assert.throws(() => semantic.validate(range(0, 1)), /findings\[0\]\.lineStart/)
+  assert.throws(() => semantic.validate(range(1, -1)), /findings\[0\]\.lineEnd/)
+  assert.throws(() => semantic.validate(range(3, 2)), /findings\[0\]\.lineEnd/)
+  assert.throws(
+    () => evidence.validate({ result: range(3, 2), limitations: [], inspectedObligationIds: [] }),
+    /result\.findings\[0\]\.lineEnd/
+  )
+  assert.doesNotThrow(() => semantic.validate(range(1, 1)))
   assert.deepEqual(semantic.validate(value), value)
   assert.equal(finding.id, 'new:1')
 })
@@ -290,7 +317,13 @@ test('task policy issues identify the exact check and duplicate task IDs', () =>
     deferredChecks: ['tests'],
     reason: 'Tests require setup',
   }
-  assert.doesNotThrow(() => contract.validate({ tasks: [task] }))
+  assert.doesNotThrow(() => contract.validate({ tasks: [task, { ...task, id: 'b' }] }))
+  assert.throws(
+    () => contract.validate({
+      tasks: [{ ...task, acceptanceCriteria: ['Metadata exists', ' Metadata exists '] }],
+    }),
+    /tasks\[0\]\.acceptanceCriteria\[1\].*acceptanceCriteria\[0\]/
+  )
   assert.throws(
     () => contract.validate({ tasks: [task, task] }),
     /Duplicate task ID/

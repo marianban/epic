@@ -1,3 +1,4 @@
+import { compilePlaywrightCode } from './browser-playwright.ts'
 import { regexSyntaxError } from './command-syntax.ts'
 import type { ApprovedCriterion } from './verification-contract.ts'
 import type { PlanValidationIssue } from './plan-validation-error.ts'
@@ -11,8 +12,23 @@ function isPlanObject(value: unknown): value is Record<string, unknown> {
 export function browserStepSemanticIssues(
   value: unknown,
   path: string,
-  usable: FieldUsable
+  usable: FieldUsable,
+  checkSyntax: boolean
 ): PlanValidationIssue[] {
+  if (
+    checkSyntax &&
+    isPlanObject(value) &&
+    value.action === 'playwright' &&
+    usable(`${path}.code`) &&
+    typeof value.code === 'string'
+  ) {
+    try {
+      compilePlaywrightCode(value.code)
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      return [{ path: `${path}.code`, code: 'invalid_playwright', message: error.message }]
+    }
+  }
   if (
     isPlanObject(value) &&
     value.action === 'capture' &&
@@ -104,7 +120,7 @@ export function planSemanticIssues(
       const actions: unknown[] = []
       obligation.steps.forEach((step: unknown, stepIndex: number) => {
         const stepPath = `${prefix}.steps[${stepIndex}]`
-        issues.push(...browserStepSemanticIssues(step, stepPath, usable))
+        issues.push(...browserStepSemanticIssues(step, stepPath, usable, scenarioVersion !== undefined))
         actions.push(
           isPlanObject(step) && usable(`${stepPath}.action`)
             ? step.action

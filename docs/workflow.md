@@ -211,7 +211,7 @@ Later passes reuse a working correction. A reliable failure enters the repair qu
 
 ### Browser evidence
 
-For `agent_browser` obligations, an independent Verifier explores through the browser bridge, records observations about the target and performs a self-check. Each probe records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
+For `agent_browser` obligations, an independent Verifier explores through the browser bridge, records observations about the target and performs a self-check. The extension checks Playwright step syntax during plan submission and again before opening a probe page. A syntax error identifies the step for correction in the same session. Each probe that runs records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
 
 `browser_verify` returns the duration in milliseconds, dimensions and approximate action timings. `browser_video_frames` takes a probe ID and up to 12 distinct millisecond offsets per call. It saves timestamped PNGs alongside the probe without replaying it. The report links to the video and identifies extracted and cited frames.
 

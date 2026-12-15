@@ -1,3 +1,5 @@
+import { win32 } from 'node:path'
+import { PlanValidationError, type PlanValidationIssue } from './plan-validation-error.ts'
 import {
   arr,
   lit,
@@ -39,6 +41,23 @@ export type PlanContext =
   | { mode: 'draft'; scoutRound: number; maxScoutRounds: number }
   | { mode: 'revision'; current: string }
 
+function validateScope(scope: ImplementationPlan['scope']) {
+  const issues: PlanValidationIssue[] = []
+  for (const [section, entries] of Object.entries(scope)) {
+    entries.forEach((entry, index) => {
+      const path = entry.trim().replace(/^`|`$/g, '').trim()
+      if (win32.isAbsolute(path) || path.split(/[\\/]/).includes('..')) {
+        issues.push({
+          path: `plan.scope.${section}[${index}]`,
+          code: 'invalid_scope_path',
+          message: 'Use a repository-relative path without parent traversal (..).',
+        })
+      }
+    })
+  }
+  if (issues.length) throw new PlanValidationError(issues)
+}
+
 export function planContract(context: PlanContext) {
   const discovery =
     context.mode === 'draft' && context.scoutRound < context.maxScoutRounds
@@ -52,6 +71,7 @@ export function planContract(context: PlanContext) {
     constrainedSampling: false,
     validate(result) {
       if (result.status === 'needs_more_context') return
+      validateScope(result.plan.scope)
       const markdown = renderPlan(result.plan)
       if (context.mode === 'revision') {
         validatePlanRevision(

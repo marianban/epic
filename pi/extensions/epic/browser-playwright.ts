@@ -2,6 +2,12 @@ import { Script } from 'node:vm'
 import type { Page } from 'playwright-core'
 import type { VerificationOperation } from './verification-types.ts'
 
+export function compilePlaywrightCode(code: string): Script {
+  return new Script(`(async () => {\n${code}\n})()`, {
+    filename: 'verifier-playwright.js',
+  })
+}
+
 /** Trusted verifier code, not a security sandbox. The probe owns page cleanup. */
 export async function executePlaywrightCode(
   page: Page,
@@ -12,9 +18,7 @@ export async function executePlaywrightCode(
   const timeoutMs = operation.remainingMs()
   page.setDefaultTimeout(timeoutMs)
   page.setDefaultNavigationTimeout(timeoutMs)
-  const script = new Script(`(async () => {\n${code}\n})()`, {
-    filename: 'verifier-playwright.js',
-  })
+  const script = compilePlaywrightCode(code)
   let timer: ReturnType<typeof setTimeout> | undefined
   let abort: (() => void) | undefined
   try {

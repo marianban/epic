@@ -1572,11 +1572,20 @@ test('real browser: resize and custom Playwright steps retain measurements and i
       { action: 'observe', expression: "document.querySelector('input').checked" },
     ], 'resize-invocation', f.dependencies.browserProbeLimits)
     assert.equal(fresh.observations[0].value, false)
+    const artifactRoot = path.dirname(f.store.file)
+    const before = await fs.readdir(artifactRoot)
+    await assert.rejects(
+      browser.probe(obligation, [
+        { action: 'observe', expression: 'true' },
+        { action: 'playwright', code: 'return await page.getByRole(' },
+      ], 'resize-invocation', f.dependencies.browserProbeLimits),
+      /steps\[1\]\.code: Unexpected token/
+    )
+    assert.deepEqual(await fs.readdir(artifactRoot), before)
     for (const [code, error] of [
       ['throw new Error("custom probe failed")', /custom probe failed/],
       ['await page.title();', /must return JSON-serializable/],
       ['const value = {}; value.self = value; return value;', /circular/i],
-      ['return await page.getByRole(', /Unexpected token/],
     ] as const) {
       const failed = await browser.probe(obligation, [
         { action: 'playwright', code }, { action: 'observe', expression: 'true' },

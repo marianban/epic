@@ -88,7 +88,7 @@ export function validateBrowserStep(
   const schemaIssues = shapeIssues(stepValidator, value, path)
   const issues = [
     ...schemaIssues,
-    ...browserStepSemanticIssues(value, path, fieldUsable(schemaIssues)),
+    ...browserStepSemanticIssues(value, path, fieldUsable(schemaIssues), true),
   ]
   if (!stepValidator.check(value) || issues.length)
     throw new PlanValidationError(issues)

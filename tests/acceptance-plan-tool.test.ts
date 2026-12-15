@@ -351,3 +351,16 @@ test('plan submission rejects malformed regex literals without executing JavaScr
   assert.match(JSON.stringify(result.errors), /Invalid regular expression/)
   assert.deepEqual(result.output.acceptancePlan?.plan, valid)
 })
+
+test('planner corrects Playwright syntax before running any code', async t => {
+  const withCode = (code: string) => ({
+    ...plan(),
+    obligations: [{ ...plan().obligations[0], steps: [{ action: 'playwright', code }] }],
+  })
+  const invalid = withCode('await page.title(')
+  const valid = withCode('throw Error("must never execute"); return await page.title()')
+  const result = await runPi(t, [[invalid], [valid]], 2)
+  assert.equal(result.errors.length, 1)
+  assert.match(result.errors[0], /obligations\[0\]\.steps\[0\]\.code/)
+  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+})
