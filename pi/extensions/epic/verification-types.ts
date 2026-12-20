@@ -74,6 +74,7 @@ export interface VerificationCycle {
   repairInvocationId?: string
   completed: boolean
   candidateRevision: number
+  humanPasses?: HumanDecision[]
   id: string
   /** Verification attempt identifier, independent of candidate file contents. */
   identity: string

@@ -39,7 +39,7 @@ flowchart TD
     subgraph ResultsReview["4. Review the results"]
         Results{"Any listed failures?"} -->|Yes| Failures["Failure Review Steps"]
         Results -->|No| Manual["Manual Review Steps"]
-        Failures -->|All pass, continue| Manual
+        Failures -->|All pass and verification complete| Manual
     end
 
     subgraph Completion["5. Checkpoint and finish"]
@@ -182,7 +182,7 @@ flowchart TD
     Target -->|Other results| Update
     Update --> Queue
     Queue -->|None| Pending{"Full task pass pending?"}
-    Pending -->|Yes| Full["Recheck all criteria and repeat full review"]
+    Pending -->|Yes| Full["Recheck remaining steps and repeat full review"]
     Full --> Update
     Pending -->|No| Results[["4. Review the results"]]
 ```
@@ -193,7 +193,7 @@ flowchart TD
 - **Missing or inconclusive evidence** gets one targeted check per round when eligible. Persistent gaps go to human review. An exhausted [command correction](#acceptance-commands) cannot trigger another retry. New browser conclusions require independent evidence review.
 - **Review findings** keep stable IDs. Reviewers can update, resolve or merge duplicates and leave unrelated findings unassessed. A focused review must assess its target. Only distinct open defects get repair items. Invalid reviews pause verification and preserve open findings.
 
-Each repair makes a **full task pass** mandatory. Once eligible work runs out, that pass covers previously passed and unresolved criteria and repeats the independent review. Completing it clears the requirement. A regression can trigger another repair and full pass. The final pass does not start another round of evidence-only retries. A task with no repairs can go straight from initial verification to results review.
+Each repair makes a **full task pass** mandatory. Once eligible work runs out, that pass repeats required checks, automated acceptance steps and independent review. It skips individual acceptance steps marked **Pass** in failure review on the same task revision and plan. The report credits those steps as human passes. Other steps under the same criterion still run. A new repair, plan change or explicit revalidation requires fresh evidence. Completing it clears the requirement. A regression can trigger another repair and full pass. The final pass does not start another round of evidence-only retries. A task with no repairs can go straight from initial verification to results review.
 
 ### Limits and interruptions
 
@@ -256,7 +256,8 @@ flowchart TD
     Read["Read the current report"] --> Report{"Any listed failures?"}
     Report -->|Yes| Failures["Failure Review Steps"]
     Report -->|No| Manual["Manual Review Steps"]
-    Failures -->|All marked Pass| Continue["Continue to manual review"]
+    Failures -->|All pass and final pass pending| Time
+    Failures -->|All pass and verification complete| Continue["Continue to manual review"]
     Continue --> Manual
     Failures -->|Request fixes| Queue[["3.1 Process repair queue"]]
     Manual -->|Record a failure and request fixes| Queue
@@ -269,7 +270,7 @@ flowchart TD
     Approve --> Save[["5. Checkpoint and finish"]]
 ```
 
-1. **Failure Review Steps** appear only for observed application defects, failed checks and application smoke failures. Infrastructure issues, missing evidence and queue status stay in the report. Request fixes or mark every finding **Pass** and choose **Continue to manual review**. This saves your decisions and closes failure review for this report.
+1. **Failure Review Steps** appear only for observed application defects, failed checks and application smoke failures. Infrastructure issues, missing evidence and queue status stay in the report. Request fixes or mark every finding **Pass**. If final verification is pending, choose **Continue (+15 minutes)** to finish the remaining checks. Otherwise choose **Continue to manual review**. This saves your decisions and closes failure review for this report.
 2. **Manual Review Steps** are required for every task. If there are no listed failures, start here. Confirm each step and mark it **Pass** before choosing **Continue (approve task)**. If a step fails, record an observation and request fixes.
 
 Press **Space** to cycle through **Unchecked → Pass → Fail → Unchecked**. On a failure, **Pass** accepts it without a fix, **Fail** requests a fix and **Unchecked** leaves it eligible for repair. Returning to **Unchecked** clears only that finding's decision on this report. Press **Enter** after choosing Pass or Fail to edit an optional observation.

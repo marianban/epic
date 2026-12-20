@@ -1693,6 +1693,10 @@ for (const disposition of ['false_positive', 'accepted_noncritical'] as const) {
     const after = await f.store.read()
     assert.deepEqual(f.calls, ['fast', 'full', 'review'])
     assert.equal(after.cycles.at(-1)?.kind, 'final_full')
+    assert.deepEqual(after.cycles.at(-1)?.plan?.obligations, [])
+    assert.equal(after.report?.criteria[0].status, 'met')
+    assert.match(after.report?.criteria[0].evidence[0].actual ?? '', /Human Pass/)
+    assert.equal(after.report?.unresolved.includes('good'), false)
     assert.equal(after.schedule.finalRequired, false)
     assert.equal(after.invocations.filter(i => i.kind === 'repair').length, 0)
     assert.equal(finalVerificationStatus(after), undefined)
@@ -1779,6 +1783,50 @@ test('additional time explicitly resumes an interrupted repair within its existi
   assert.equal(after.repairsPerItemLimit, interrupted.repairsPerItemLimit)
   assert.equal(after.schedule.phase, 'done')
   assert.equal(after.schedule.finalRequired, false)
+})
+
+test('final verification skips only the accepted command under a shared criterion', async t => {
+  const f = await fixture(t, 0)
+  const original = f.plan.obligations[0]
+  f.plan.obligations.push({ ...original, id: 'sibling', command: assertionCommand('true') })
+  await f.store.write(f.record)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  const state = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const record = await f.store.read()
+  assert.ok(record.report)
+  record.schedule.phase = 'final_full'
+  record.schedule.finalRequired = true
+  await f.store.write(record)
+  await decideTask(state, { kind: 'review_failure', identity: record.report.identity,
+    reportId: record.report.id, failureId: 'good', disposition: 'accepted_noncritical',
+    reason: 'Confirmed manually.' }, realClock)
+  await runTaskVerification(state, new AbortController().signal, f.dependencies)
+  const after = await f.store.read()
+  assert.deepEqual(after.report?.cycle?.evidence.map(e => e.obligationId), ['sibling'])
+  assert.deepEqual(after.plan?.obligations.map(o => o.id), ['good', 'sibling'])
+  assert.equal(after.report?.readiness, 'verified')
+  assert.deepEqual(reviewFailures(after), [])
+  assert.equal(after.report?.criteria[0].evidence[0].method, 'human_only')
+  assert.match(after.report?.criteria[0].evidence[0].actual ?? '', /Confirmed manually/)
+})
+
+test('human passes survive interrupted final verification', async t => {
+  const f = await pendingFinalFixture(t)
+  await decideTask(f.state, { kind: 'review_failure', identity: f.report.identity,
+    reportId: f.report.id, failureId: 'good', disposition: 'accepted_noncritical',
+    reason: 'Confirmed manually.' }, realClock)
+  await decideTask(f.state, { kind: 'verify', identity: f.report.identity,
+    reportId: f.report.id, timeMs: 300_000, reason: 'Finish verification.' }, realClock)
+  const interrupted = await runTaskVerification(f.state, new AbortController().signal, {
+    ...f.dependencies, review: async () => { throw new Error('Review interrupted') },
+  })
+  const pending = await f.store.read()
+  assert.equal(pending.schedule.finalRequired, true)
+  assert.equal(pending.report?.criteria[0].status, 'met')
+  await runTaskVerification(interrupted, new AbortController().signal, f.dependencies)
+  const resumed = await f.store.read()
+  assert.deepEqual(resumed.report?.cycle?.plan?.obligations, [])
+  assert.equal(resumed.report?.criteria[0].status, 'met')
 })
 
 test('ordinary resume runs pending final verification after finding dismissal', async t => {
@@ -2450,6 +2498,7 @@ test('mixed review runs the requested repair once and does not automatically rep
   assert.equal(repairs, 1)
   const next = await f.store.read()
   assert.equal(next.invocations.filter(i => i.kind === 'repair').length, 1)
+  assert.ok(next.report?.cycle?.plan?.obligations.some(o => o.id === 'good'))
   assert.equal(reviewFailures(next).find(f => f.id === 'good')?.decision, undefined)
 })
 

@@ -1,5 +1,5 @@
 import { taskHistory } from './task-history.ts'
-import { dismissedRepairItemIds } from './failure-review.ts'
+import { dismissedRepairItemIds, pendingAcceptancePasses } from './failure-review.ts'
 import { canRepairItem } from './repair-allowance.ts'
 import type { BrowserProbeLimits } from './browser-evidence-types.ts'
 import { appendEvent } from './persistence.ts'
@@ -267,6 +267,12 @@ export async function runTaskVerification(
           await store.write(record)
         }
       }
+      const passes = state.taskRevalidationRequired || phase === 'initial_full'
+        ? [] : pendingAcceptancePasses(record)
+      const accepted = new Set(passes.flatMap(d => d.obligations))
+      const executionPlan = accepted.size && phase === 'final_full'
+        ? { ...plan, obligations: plan.obligations.filter(o => !accepted.has(o.id)) }
+        : plan
       identity = randomUUID()
       const cycle: VerificationCycle = {
         id: randomUUID(),
@@ -286,7 +292,8 @@ export async function runTaskVerification(
           ...(state.lastDiffPath ? [state.lastDiffPath] : []),
         ],
         state,
-        plan: target ? selectedPlan(plan, target) : plan,
+        plan: target ? selectedPlan(plan, target) : executionPlan,
+        ...(passes.length ? { humanPasses: passes } : {}),
       }
       record.cycles.push(cycle)
       await store.write(record)

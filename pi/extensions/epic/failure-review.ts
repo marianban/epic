@@ -98,6 +98,23 @@ export function dismissedRepairItemIds(record: TaskVerificationRecord): Set<stri
   return ids
 }
 
+/** Carry only acceptance decisions for the same candidate and approved plan. */
+export function pendingAcceptancePasses(record: TaskVerificationRecord): HumanDecision[] {
+  const { report, plan } = record
+  const cycle = report?.cycle
+  if (!record.schedule.finalRequired || !report || !plan || !cycle || cycle.invalidated ||
+      report.scenarioVersion !== plan.version || report.criterionVersion !== plan.criterionVersion ||
+      cycle.candidateRevision !== record.invocations.filter(i => i.kind === 'repair').length)
+    return []
+  const passes = [...(cycle.humanPasses ?? [])]
+  for (const failure of reviewFailures(record)) {
+    if (failure.decision && isFailureDismissed(failure) &&
+        plan.obligations.some(o => o.id === failure.id))
+      passes.push(failure.decision)
+  }
+  return passes
+}
+
 export function canRepairReviewedTask(record: TaskVerificationRecord): boolean {
   const report = record.report
   if (!report) throw new Error('No human-review report is available.')

@@ -24,12 +24,18 @@ export function evaluateCriteria(
       const observed = cycle?.evidence.find(
         (e) => e.obligationId === obligation.id
       )
-      if (confirmation && obligation.method === 'human_only')
+      const humanPass = cycle?.kind === 'final_full'
+        ? cycle.humanPasses?.find(d => d.obligations.includes(obligation.id))
+        : undefined
+      const decision = humanPass ?? (obligation.method === 'human_only' ? confirmation : undefined)
+      if (decision)
         return {
           obligationId: obligation.id,
           criterionId: criterion.id,
           expected: obligation.expected,
-          actual: confirmation.reason,
+          actual: humanPass
+            ? `Human Pass from report ${humanPass.reportId}. ${humanPass.reason}`
+            : decision.reason,
           outcome: 'pass',
           method: 'human_only',
           artifacts: [],

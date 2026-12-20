@@ -12,5 +12,5 @@ export function finalVerificationStatus(record: TaskVerificationRecord): string 
     ? 'The task verification time allowance was exhausted.'
     : interruption?.message ?? report?.cycle?.problems.at(-1)?.message
       ?? 'Verification stopped before the required final pass completed.'
-  return `Final verification pending. ${reason} Continue resumes verification; approval requires the final pass to finish.`
+  return `Final verification pending. ${reason} Continue resumes verification and skips acceptance steps you passed on this revision. Approval requires the final pass to finish.`
 }
