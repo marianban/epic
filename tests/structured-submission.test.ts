@@ -35,6 +35,31 @@ const review = {
   reconciliation: [],
 }
 const context = { findings: [], targetId: undefined }
+test('acceptance review requires complete inspection and known finding IDs', async t => {
+  const ids = ['AC1:O1', 'AC1:O2']
+  const kind = 'acceptance_plan_review'
+  const finding = {
+    obligationId: ids[0],
+    problem: 'The check rejects a required argument.',
+    evidence: 'It matches restart() while the task requires restart({}).',
+    requiredFix: 'Verify the explicit empty data argument.',
+  }
+  const value = {
+    approved: false,
+    summary: 'The restart assertion contradicts the task.',
+    inspectedObligationIds: ids,
+    findings: [finding],
+  }
+  const result = await run(t, { kind, ids }, [
+    [{ ...value, inspectedObligationIds: [ids[0], ids[0]] }],
+    [{ ...value, findings: [{ ...finding, obligationId: 'unknown' }] }],
+    [value],
+  ])
+  assert.equal(result.errors.length, 2)
+  assert.deepEqual(result.output.submission, { kind, value })
+  assert.equal(result.output.failureReason, undefined)
+})
+
 test('a reviewer can recover after a rejection and a prose-only stop', async t => {
   const result = await run(t, { kind: 'review', context }, [
     [{ ...review, passed: false }],

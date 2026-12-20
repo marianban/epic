@@ -92,6 +92,42 @@ const ctx = {
   ui: { notify: () => undefined, setStatus: () => undefined },
 } as unknown as ExtensionContext
 
+const approval: AgentRunResult = {
+  role: 'reviewer',
+  exitCode: 0,
+  output: '',
+  stderr: '',
+  stdoutLogPath: 'reviewer.log',
+  submission: {
+    kind: 'acceptance_plan_review',
+    value: {
+      approved: true,
+      summary: 'The check directly inspects the host.',
+      inspectedObligationIds: ['task-1:AC1:O1'],
+      findings: [],
+    },
+  },
+}
+const rejection: AgentRunResult = {
+  ...approval,
+  submission: {
+    kind: 'acceptance_plan_review',
+    value: {
+      approved: false,
+      summary: 'Wrong target.',
+      inspectedObligationIds: ['task-1:AC1:O1'],
+      findings: [
+        {
+          obligationId: 'task-1:AC1:O1',
+          problem: 'Wrong selector.',
+          evidence: 'The selector matches the footer.',
+          requiredFix: 'Inspect the game container.',
+        },
+      ],
+    },
+  },
+}
+
 async function fixture(
   t: TestContext,
   responses: (string | Error | Partial<AgentRunResult>)[]
@@ -126,6 +162,9 @@ async function fixture(
   state.planApproved = true
   const store = new VerificationStore(taskVerificationPath(state), clock)
   const prompts: string[] = []
+  const reviews: AgentRunResult[] = []
+  const reviewPrompts: string[] = []
+  const allowances: number[] = []
   const work = { implement: 0, verify: 0, finalize: 0 }
   const services = createEpicServices(
     ctx,
@@ -135,6 +174,16 @@ async function fixture(
     {
       timer,
       runAgentActor: async (options) => {
+        if (options.role === 'reviewer') {
+          assert.deepEqual(options.submission, {
+            kind: 'acceptance_plan_review',
+            ids: ['task-1:AC1:O1'],
+          })
+          assert.equal(options.profile.readOnly, true)
+          assert.equal(options.bridge, undefined)
+          reviewPrompts.push(options.prompt)
+          return reviews.shift() ?? approval
+        }
         assert.equal(options.role, 'verification-planner')
         assert.equal(
           options.profile.systemPromptPath,
@@ -143,6 +192,7 @@ async function fixture(
         assert.equal(options.bridge, undefined)
         prompts.push(options.prompt)
         assert.ok(options.acceptancePlan)
+        allowances.push(options.acceptancePlan.maxSubmissions)
         const session = new AcceptancePlanSession(options.acceptancePlan)
         let response = responses.shift()
         assert.notEqual(
@@ -251,6 +301,9 @@ async function fixture(
     services,
     actor,
     prompts,
+    reviews,
+    reviewPrompts,
+    allowances,
     work,
     responses,
   }
@@ -379,6 +432,102 @@ test('first-attempt success freezes a plan before implementation without chargin
   assert.equal(accepted.payload.attempt, 1)
   assert.equal(accepted.payload.invocationId, finished?.payload.invocationId)
   assert.equal(accepted.payload.stdoutLogPath, finished?.payload.stdoutLogPath)
+})
+
+test('semantic review returns defects to the planner and only freezes the approved revision', async (t) => {
+  const wrong = JSON.stringify(validPlan()).replace(
+    '#game-container',
+    '#footer'
+  )
+  const f = await fixture(t, [
+    malformedPlan(),
+    wrong,
+    JSON.stringify(validPlan()),
+  ])
+  f.reviews.push(rejection, approval)
+  await f.services.prepareVerification(f.state)
+  assert.deepEqual(f.allowances, [5, 3])
+  assert.match(f.reviewPrompts[0], /Create host/)
+  assert.match(f.reviewPrompts[0], /#footer/)
+  assert.match(f.prompts[1], /The selector matches the footer/)
+  assert.match(f.prompts[1], /Inspect the game container/)
+  assert.match(f.reviewPrompts[1], /#game-container/)
+  const record = await f.store.read()
+  assert.deepEqual(
+    record.plans.map((entry) => entry.plan),
+    [validPlan()]
+  )
+  const events = await loadEpicEvents(f.state)
+  assert.deepEqual(
+    events
+      .filter((e) => e.type === 'acceptance_plan_reviewed')
+      .map((e) => [e.payload.attempt, e.payload.approved]),
+    [
+      [2, false],
+      [3, true],
+    ]
+  )
+  await f.services.prepareVerification(f.state)
+  assert.equal(f.reviewPrompts.length, 2)
+})
+
+test('semantic rejection on the last allowed submission blocks implementation', async (t) => {
+  const f = await fixture(t, [
+    ...Array<string>(4).fill(malformedPlan()),
+    JSON.stringify(validPlan()),
+  ])
+  f.reviews.push(rejection)
+  f.actor.send({ type: 'TASK.APPROVE' })
+  await waitFor(f.actor, (s) => s.matches('acceptancePlanningFailed'), {
+    timeout: 2000,
+  })
+  assert.match(
+    f.actor.getSnapshot().context.failureReason ?? '',
+    /Wrong selector/
+  )
+  assert.equal(f.work.implement, 0)
+  assert.equal((await f.store.read()).plan, undefined)
+  assert.equal(f.reviewPrompts.length, 1)
+})
+
+test('missing, incomplete, contradictory and failed reviews cannot approve a plan', async (t) => {
+  const f = await fixture(t, Array<string>(4).fill(JSON.stringify(validPlan())))
+  for (const review of [
+    { ...approval, submission: undefined },
+    {
+      ...approval,
+      submission: {
+        kind: 'acceptance_plan_review' as const,
+        value: {
+          approved: true,
+          summary: 'OK',
+          inspectedObligationIds: [],
+          findings: [],
+        },
+      },
+    },
+    {
+      ...approval,
+      submission: {
+        kind: 'acceptance_plan_review' as const,
+        value: {
+          approved: false,
+          summary: 'OK',
+          inspectedObligationIds: ['task-1:AC1:O1'],
+          findings: [],
+        },
+      },
+    },
+    { ...approval, exitCode: 1 },
+  ]) {
+    f.reviews.push(review)
+    await assert.rejects(
+      f.services.prepareVerification(f.state),
+      AcceptancePlanningError
+    )
+    assert.equal((await f.store.read()).plan, undefined)
+  }
+  assert.equal(f.reviewPrompts.length, 4)
 })
 
 test('invalid submissions receive corrections within one planner invocation', async (t) => {
@@ -596,6 +745,7 @@ test('storage and persisted-criteria errors are not retried', async (t) => {
   await f.store.initialize(f.state)
   const deps: AcceptancePlanningDependencies = {
     clock,
+    review: async () => approval,
     repairLimit: 2,
     retryLimit: 2,
     initialize: () => f.store.read(),

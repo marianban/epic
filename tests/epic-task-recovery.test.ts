@@ -195,6 +195,17 @@ function dependencies(calls: string[]): EpicServiceDependencies {
       stderr: '',
       stdoutLogPath: path.join(input.agentRunDirectory, 'fake.log'),
     }
+    if (input.submission?.kind === 'acceptance_plan_review') {
+      result.submission = {
+        kind: 'acceptance_plan_review',
+        value: {
+          approved: true,
+          summary: 'The proposed checks cover the approved criteria.',
+          inspectedObligationIds: input.submission.ids,
+          findings: [],
+        },
+      }
+    }
     if (input.role === 'verification-planner') {
       assert.ok(input.acceptancePlan)
       const submission = { callId: 'plan', issues: [], accepted: true }
@@ -645,7 +656,7 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
       }
     )
     const accepted = await awaitingAcceptedTask(initial, epicServices)
-    assert.deepEqual(calls, ['verification-planner', 'reviewer'])
+    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'reviewer'])
 
     const checkpointed = await epicServices.checkpointTask(accepted)
     assert.equal(checkpointed.checkpoint?.kind, 'task')
@@ -669,7 +680,7 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
       t2.taskBaselineSha,
       await gitOutput(root, ['rev-parse', 'HEAD'])
     )
-    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'handoff-writer', 'implementer'])
+    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'reviewer', 'handoff-writer', 'implementer'])
     assert.equal(implementerPrompts.length, 1)
     assert.match(implementerPrompts[0], /# Project Handoff/)
     assert.match(implementerPrompts[0], /Package metadata exists/)

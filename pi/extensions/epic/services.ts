@@ -750,6 +750,16 @@ export function createEpicServices(
             `reviews/${randomUUID()}-verification-plan.json`,
             plan
           ),
+        review: (prompt, invocationId, ids) =>
+          runRoleInvocation(
+            state,
+            'reviewer',
+            prompt,
+            'acceptance plan review',
+            state.tasks?.[state.currentTaskIndex]?.id,
+            invocationId,
+            { submission: { kind: 'acceptance_plan_review', ids } }
+          ),
         run: (prompt, invocationId, planning) =>
           runRoleInvocation(
             state,

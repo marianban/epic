@@ -106,7 +106,7 @@ flowchart TD
     Review -->|Approve| Freeze["Freeze acceptance criteria"]
     Freeze --> Plan["Plan scenarios for every criterion"]
     Plan --> Submit["Submit the acceptance plan"]
-    Submit --> Validate{"Schema and meaning valid?"}
+    Submit --> Validate{"Local validation passes?"}
     Validate -->|No, attempts remain| Correct["Correct the reported errors"]
     Correct --> Submit
     Validate -->|No attempts left| Pause["Pause for recovery"]
@@ -118,16 +118,23 @@ flowchart TD
     Retry -->|No| Pause
     Pause -->|/epic-resume| Reset["Reset retry and repair limits"]
     Reset --> Plan
-    Validate -->|Yes| Save["Save the validated plan"]
+    Validate -->|Yes| Inspect{"Independent Reviewer approves the checks?"}
+    Inspect -->|Defects and attempts remain| ReviseChecks["Return plan and findings to a fresh Verification Planner session"]
+    ReviseChecks --> Submit
+    Inspect -->|Review failed or no attempts left| Pause
+    Inspect -->|Approved| Save["Save the approved plan"]
     Save --> Implement["Implement the task in the sandbox"]
     Implement --> Verify[["3. Verify and repair"]]
 ```
 
-An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Each criterion can have several obligations, each describing an expected result and how to check it. The extension validates the schema and meaning of the plan locally. Only a valid tool submission can start implementation.
+An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Each criterion can have several obligations, each describing an expected result and how to check it. The extension validates the schema, criterion coverage and supported command and browser syntax locally. The planner can correct these errors in the same session.
 
-- The planner receives all errors it can address together. Checks that depend on malformed inputs wait until those inputs are valid.
-- One session allows `1 + maxAcceptancePlanRepairs` submissions within the agent timeout, including calls Pi rejects before execution. The default and example configuration allow **4 repairs** (**5 total submissions**).
-- If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria. By default, `maxAcceptancePlanRetries` allows **2 retries** (**3 sessions** total). Setting it to `0` disables fresh sessions while retaining the same-session reminder. Empty sessions consume no submission repairs.
+A separate read-only Reviewer inspects each locally valid candidate against the approved task, relevant source and available dependency contracts. It checks whether assertions could pass broken behavior or reject a valid solution, and whether browser steps can establish and observe the required state. This review happens before implementation, without running the proposed checks.
+
+- The Reviewer calls `submit_acceptance_plan_review` and lists every inspected obligation exactly once. Each blocking finding identifies an obligation, problem, evidence and required correction. The extension records the verdict and findings in `acceptance_plan_reviewed`.
+- A rejection sends the candidate and all findings to a fresh Verification Planner session. The complete revision goes through both checks again. Only approved plans enter the saved plan history. Resume reuses an already saved plan. A newly generated replacement goes through the same review.
+- Local corrections and semantic revisions share `1 + maxAcceptancePlanRepairs` planner submissions per batch, including calls Pi rejects before execution. The default allows **4 repairs** (**5 total submissions**). Review and planning use their agent timeouts and leave the verification budget untouched.
+- If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria and any pending review feedback. By default, `maxAcceptancePlanRetries` allows **2 retries** for empty sessions across the batch. Setting it to `0` disables these retries. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
 
 The extension saves the validated plan before the sandboxed Implementer makes changes. For both initial work and repairs, the Implementer finishes by calling `submit_implementation` with a summary and the checks run. Browser-smoke tasks also require a development server launch specification. The tool reports validation errors in the same session. Only a successful, locally validated submission completes this step.
