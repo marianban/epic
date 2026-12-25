@@ -17,6 +17,8 @@ function submission(role: string): SubmissionContext | undefined {
       return { kind: 'plan', mode: 'draft', scoutRound: 1, maxScoutRounds: 3 }
     case 'plan-reviewer':
       return { kind: 'plan', mode: 'revision', current: 'R: Review' }
+    case 'verification-plan-reviewer':
+      return { kind: 'acceptance_plan_review', ids: ['AC1:O1'] }
     case 'reviewer':
       return { kind: 'review', context: { findings: [], targetId: undefined } }
     case 'task-planner':

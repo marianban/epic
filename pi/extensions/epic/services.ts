@@ -753,7 +753,7 @@ export function createEpicServices(
         review: (prompt, invocationId, ids) =>
           runRoleInvocation(
             state,
-            'reviewer',
+            'verification-plan-reviewer',
             prompt,
             'acceptance plan review',
             state.tasks?.[state.currentTaskIndex]?.id,

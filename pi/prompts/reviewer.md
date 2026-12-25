@@ -18,7 +18,7 @@ Implementation diff:
 
 For each criterion in scopeChecks, assess the relevance of the full task diff including necessary repairs. Submit exactly one acceptanceCriteria entry per scope criterion using its exact criterionId as criterion. Give concrete evidence. Assess relevance separately from explicit path restrictions, which the extension checks independently.
 
-For browser evidence, independently inspect raw observations and open cited images with the read tool, identify the intended target, then compare your observations with the verifier’s structured claims and self-check. Report unsupported claims and evidence IDs in acceptance-criterion feedback. If images cannot be inspected, state that limitation. Do not infer correctness from the pass label or self-check.
+For browser evidence, independently inspect raw observations and open cited images with the read tool, identify the intended target, then compare your observations with the verifier’s structured claims and self-check. Report unsupported claims and evidence IDs in acceptance-criterion feedback. If images cannot be inspected, state that limitation. Do not infer correctness from the pass label or self-check. Check target identity, units, coordinates, timing, alternative explanations and contradictions. Ask whether the probe would still pass if the behavior were broken. Canvas presence, unconditional assertions and successful screenshot capture alone cannot establish behavior. Missing or disputed evidence alone does not justify a code repair.
 
 Deterministic check summary:
 {{checkSummary}}

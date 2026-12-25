@@ -58,7 +58,7 @@ flowchart TD
 
 ### Required agent submissions
 
-The Scout, Planner, Plan Reviewer, Task Planner, Verification Planner, Implementer and Reviewer finish by calling a required `submit_*` tool. If one stops normally with empty output or prose before the tool accepts a result, Pi sends **one reminder per invocation** naming the required tool. The agent continues in the same session with its existing context and deadline. The run log records an `epic-submission-reminder` entry.
+The Scout, Planner, Plan Reviewer, Task Planner, Verification Planner, Verification Plan Reviewer, Implementer and Reviewer finish by calling a required `submit_*` tool. If one stops normally with empty output or prose before the tool accepts a result, Pi sends **one reminder per invocation** naming the required tool. The agent continues in the same session with its existing context and deadline. The run log records an `epic-submission-reminder` entry.
 
 The reminder consumes no submission or repair attempt. The next tool call still counts and must pass validation. A second omission follows the role’s existing failure or retry rules. Cancellation, provider errors, output limits and exhausted submissions skip the reminder. The Task Reviewer and Handoff Writer return text, and the browser Verifier records individual conclusions, so these roles keep their own completion checks.
 
@@ -118,7 +118,7 @@ flowchart TD
     Retry -->|No| Pause
     Pause -->|/epic-resume| Reset["Reset retry and repair limits"]
     Reset --> Plan
-    Validate -->|Yes| Inspect{"Independent Reviewer approves the checks?"}
+    Validate -->|Yes| Inspect{"Verification Plan Reviewer approves the checks?"}
     Inspect -->|Defects and attempts remain| ReviseChecks["Return plan and findings to a fresh Verification Planner session"]
     ReviseChecks --> Submit
     Inspect -->|Review failed or no attempts left| Pause
@@ -129,9 +129,9 @@ flowchart TD
 
 An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Each criterion can have several obligations, each describing an expected result and how to check it. The extension validates the schema, criterion coverage and supported command and browser syntax locally. The planner can correct these errors in the same session.
 
-A separate read-only Reviewer inspects each locally valid candidate against the approved task, relevant source and available dependency contracts. It checks whether assertions could pass broken behavior or reject a valid solution, and whether browser steps can establish and observe the required state. This review happens before implementation, without running the proposed checks.
+The read-only Verification Plan Reviewer inspects each locally valid candidate against the approved task, relevant source and available dependency contracts. It checks whether assertions could pass broken behavior or reject a valid solution, and whether browser steps can establish and observe the required state. This review happens before implementation, without running the proposed checks. For dependency installation, the reviewer checks that the plan inspects the resulting installation and lockfile. The Implementer runs the installation command.
 
-- The Reviewer calls `submit_acceptance_plan_review` and lists every inspected obligation exactly once. Each blocking finding identifies an obligation, problem, evidence and required correction. The extension records the verdict and findings in `acceptance_plan_reviewed`.
+- The Verification Plan Reviewer calls `submit_acceptance_plan_review` and lists every inspected obligation exactly once. Each blocking finding identifies an obligation, problem, evidence and required correction. The extension records the verdict and findings in `acceptance_plan_reviewed`.
 - A rejection sends the candidate and all findings to a fresh Verification Planner session. The complete revision goes through both checks again. Only approved plans enter the saved plan history. Resume reuses an already saved plan. A newly generated replacement goes through the same review.
 - Local corrections and semantic revisions share `1 + maxAcceptancePlanRepairs` planner submissions per batch, including calls Pi rejects before execution. The default allows **4 repairs** (**5 total submissions**). Review and planning use their agent timeouts and leave the verification budget untouched.
 - If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria and any pending review feedback. By default, `maxAcceptancePlanRetries` allows **2 retries** for empty sessions across the batch. Setting it to `0` disables these retries. Empty sessions consume no submission repairs.
@@ -329,7 +329,7 @@ Use `/epic-status` to identify the current stage. Read the diagnostics, address 
 
 Every accepted task, including the last, produces a document such as `handoffs/task-001.md`. It describes the project through that task in roughly 1,000 words. The writer merges still-relevant facts with accepted changes, evidence and human observations under **Current functionality**, **Architecture** and **Invariants**. Configure the writer with `agents.handoff-writer`.
 
-Starting with task 2, the Implementer, Reviewer, Task Reviewer, Verification Planner and Verifier receive the immediately preceding handoff, including during repairs. The approved task takes precedence. The writer receives that same handoff as an explicit input.
+Starting with task 2, the Implementer, Reviewer, Task Reviewer, Verification Planner, Verification Plan Reviewer and Verifier receive the immediately preceding handoff, including during repairs. The approved task takes precedence. The writer receives that same handoff as an explicit input.
 
 The extension saves each document atomically. A metadata comment records the task, accepted report, content hash and generation input fingerprint. Agents see only the document body. Checkpoint retries reuse a valid handoff if inputs match. Changed inputs regenerate only the current handoff.
 
@@ -355,7 +355,7 @@ The extension rejects incompatible state explicitly and performs no automatic mi
 
 ## Package skills
 
-To enable Phaser, copy `packageSkills` from the [configuration example](../pi/epic.config.example.json) into the project's `.pi/epic.config.json`. Omit it to disable package skills. The example gives the Planner, Plan Reviewer, Task Planner, Implementer and Reviewer the skills directory through Pi's `--skill` flag. They need the `read` tool and receive instructions to read `phaser4-core` first. Other Pi skill discovery remains enabled.
+To enable Phaser, copy `packageSkills` from the [configuration example](../pi/epic.config.example.json) into the project's `.pi/epic.config.json`. Omit it to disable package skills. The example gives the Planner, Plan Reviewer, Task Planner, Verification Plan Reviewer, Implementer and Reviewer the skills directory through Pi's `--skill` flag. They need the `read` tool and receive instructions to read `phaser4-core` first. Other Pi skill discovery remains enabled.
 
 Before creating a run and before each selected agent starts, the extension looks up the package version in this order.
 

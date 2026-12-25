@@ -49,7 +49,8 @@ export function checkSubmissionRole(
     planner: ['plan'],
     'plan-reviewer': ['plan'],
     'task-planner': ['task_plan'],
-    reviewer: ['acceptance_plan_review', 'review', 'browser_evidence_review'],
+    'verification-plan-reviewer': ['acceptance_plan_review'],
+    reviewer: ['review', 'browser_evidence_review'],
   }
   if (
     submission?.kind === 'plan' &&

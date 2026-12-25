@@ -594,6 +594,8 @@ function taskAgentName(
   switch (role) {
     case 'implementer':
       return 'Implementor'
+    case 'verification-plan-reviewer':
+      return 'Verification Plan Reviewer'
     case 'reviewer':
       return 'Reviewer'
     case 'task-reviewer':

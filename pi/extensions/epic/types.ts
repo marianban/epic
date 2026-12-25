@@ -41,6 +41,7 @@ export type AgentRole =
   | 'handoff-writer'
   | 'implementer'
   | 'verification-planner'
+  | 'verification-plan-reviewer'
   | 'verifier'
   | 'reviewer'
 export type PendingHumanAction =

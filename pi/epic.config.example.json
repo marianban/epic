@@ -34,7 +34,7 @@
       "directory": "skills",
       "planningVersion": "4.3.0",
       "required": ["phaser4-core"],
-      "agents": ["planner", "plan-reviewer", "task-planner", "implementer", "reviewer"]
+      "agents": ["planner", "plan-reviewer", "task-planner", "verification-plan-reviewer", "implementer", "reviewer"]
     }
   },
   "agents": {
@@ -77,6 +77,11 @@
       "provider": "openai-codex",
       "model": "gpt-5.6-luna",
       "thinking": "high"
+    },
+    "verification-plan-reviewer": {
+      "provider": "openai-codex",
+      "model": "gpt-5.6-luna",
+      "thinking": "medium"
     },
     "verifier": {
       "provider": "openai-codex",

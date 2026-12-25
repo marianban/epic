@@ -656,7 +656,7 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
       }
     )
     const accepted = await awaitingAcceptedTask(initial, epicServices)
-    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'reviewer'])
+    assert.deepEqual(calls, ['verification-planner', 'verification-plan-reviewer', 'reviewer'])
 
     const checkpointed = await epicServices.checkpointTask(accepted)
     assert.equal(checkpointed.checkpoint?.kind, 'task')
@@ -680,7 +680,7 @@ test('recovered task reaches review, checkpoints once, and gives T2 a clean base
       t2.taskBaselineSha,
       await gitOutput(root, ['rev-parse', 'HEAD'])
     )
-    assert.deepEqual(calls, ['verification-planner', 'reviewer', 'reviewer', 'handoff-writer', 'implementer'])
+    assert.deepEqual(calls, ['verification-planner', 'verification-plan-reviewer', 'reviewer', 'handoff-writer', 'implementer'])
     assert.equal(implementerPrompts.length, 1)
     assert.match(implementerPrompts[0], /# Project Handoff/)
     assert.match(implementerPrompts[0], /Package metadata exists/)

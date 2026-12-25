@@ -69,6 +69,14 @@ const DEFAULT_AGENT_PROFILES: Record<AgentRole, AgentProfile> = {
     temperature: 0.1,
     thinking: 'high',
   },
+  'verification-plan-reviewer': {
+    role: 'verification-plan-reviewer',
+    systemPromptPath: '.pi/agents/verification-plan-reviewer.md',
+    tools: ['read', 'grep', 'find', 'ls'],
+    readOnly: true,
+    temperature: 0.1,
+    thinking: 'high',
+  },
   verifier: {
     role: 'verifier', systemPromptPath: '.pi/agents/verifier.md',
     tools: ['read', 'grep', 'find', 'ls'], readOnly: true, temperature: 0.1, thinking: 'high',
@@ -88,6 +96,7 @@ export const CANONICAL_AGENT_ROLE_ORDER: readonly AgentRole[] = [
   'planner',
   'task-planner',
   'verification-planner',
+  'verification-plan-reviewer',
   'implementer',
   'verifier',
   'reviewer',

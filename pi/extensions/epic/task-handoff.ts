@@ -21,6 +21,7 @@ const taskContextRoles: readonly AgentRole[] = [
   'reviewer',
   'task-reviewer',
   'verification-planner',
+  'verification-plan-reviewer',
   'verifier',
 ]
 

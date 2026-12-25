@@ -6,6 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
 import {
+  checkSubmissionRole,
   resolveSubmission,
   type SubmissionContext,
 } from '../pi/extensions/epic/submission-invocation.ts'
@@ -35,6 +36,15 @@ const review = {
   reconciliation: [],
 }
 const context = { findings: [], targetId: undefined }
+test('verification plan review and implementation review require distinct roles', () => {
+  const plan: SubmissionContext = { kind: 'acceptance_plan_review', ids: ['AC1:O1'] }
+  const role = 'verification-plan-reviewer'
+  checkSubmissionRole(role, plan)
+  assert.throws(() => checkSubmissionRole('reviewer', plan), /Invalid submission context/)
+  assert.throws(() => checkSubmissionRole(role, { kind: 'review', context }), /Invalid submission context/)
+  assert.throws(() => checkSubmissionRole(role, undefined), /Invalid submission context/)
+})
+
 test('acceptance review requires complete inspection and known finding IDs', async t => {
   const ids = ['AC1:O1', 'AC1:O2']
   const kind = 'acceptance_plan_review'

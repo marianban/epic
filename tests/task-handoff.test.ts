@@ -165,6 +165,7 @@ test('two handoffs consolidate prior context and task 3 receives only the latest
       'reviewer',
       'task-reviewer',
       'verification-planner',
+      'verification-plan-reviewer',
       'verifier',
     ]
     for (const role of roles) {

@@ -93,7 +93,7 @@ const ctx = {
 } as unknown as ExtensionContext
 
 const approval: AgentRunResult = {
-  role: 'reviewer',
+  role: 'verification-plan-reviewer',
   exitCode: 0,
   output: '',
   stderr: '',
@@ -174,7 +174,9 @@ async function fixture(
     {
       timer,
       runAgentActor: async (options) => {
-        if (options.role === 'reviewer') {
+        if (options.role === 'verification-plan-reviewer') {
+          assert.equal(options.profile.systemPromptPath, '.pi/agents/verification-plan-reviewer.md')
+          assert.deepEqual(options.profile.tools, ['read', 'grep', 'find', 'ls'])
           assert.deepEqual(options.submission, {
             kind: 'acceptance_plan_review',
             ids: ['task-1:AC1:O1'],
