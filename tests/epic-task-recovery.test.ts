@@ -929,3 +929,59 @@ test('structured discovery and revision preserve human edits and approved Markdo
   await fs.appendFile(state.planPath, 'Later edit\n')
   await assert.rejects(services.decompose(approved), /changed after approval/)
 })
+
+test('source review retries when the candidate changes beyond the prompt diff', async (t) => {
+  const { root, state, checkpointSha } = await fixture()
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  state.taskBaselineSha = checkpointSha
+  const task = state.tasks?.[0]
+  assert.ok(task)
+  task.acceptanceCriteria = ['Use the helper.']
+  const clock = { now: () => '2026-08-16T00:00:00.000Z', nowMs: () => 0 }
+  const store = new VerificationStore(taskVerificationPath(state), clock)
+  const record = await store.initialize(state)
+  record.plan = {
+    version: 1,
+    criterionVersion: record.criterionVersion,
+    criteria: record.criteria,
+    obligations: [{
+      id: 'trace',
+      criterionId: record.criteria[0].id,
+      expected: 'Uses helper',
+      method: 'source_review',
+      question: 'Trace the helper call.',
+    }],
+  }
+  await store.write(record)
+  await fs.writeFile(path.join(root, 'a.txt'), 'x'.repeat(155_000))
+  const target = path.join(root, 'z.js')
+  await fs.writeFile(target, 'helper(1)')
+  const diff = await getTaskDiff(root, checkpointSha)
+  const base = dependencies([])
+  let reviews = 0
+  const services = createEpicServices(context(), () => ({ stage: 'verifying_acceptance', wait: 'active' }),
+    clock, configuration(), {
+      ...base,
+      runAgentActor: async input => {
+        const result = await base.runAgentActor(input)
+        if (input.submission?.kind === 'source_review') {
+          const explanation = await fs.readFile(target, 'utf8')
+          if (++reviews === 1) await fs.writeFile(target, 'helper(2)')
+          result.submission = {
+            kind: 'source_review',
+            value: { results: [{
+              obligationId: 'trace', outcome: 'pass', explanation,
+              references: [{ path: 'z.js', startLine: 1, endLine: 1 }],
+            }] },
+          }
+        }
+        return result
+      },
+    })
+  await services.verifyTask(state, new AbortController().signal)
+  const verified = await store.read()
+  assert.equal(await getTaskDiff(root, checkpointSha), diff)
+  assert.equal(reviews, 2)
+  assert.match(verified.invocations[0].reason, /Candidate changed during source review/)
+  assert.equal(verified.cycles[0].evidence[0].source?.explanation, 'helper(2)')
+})

@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import * as path from 'node:path'
 import * as fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -8,14 +7,10 @@ import type {
   AcceptanceEvidence,
 } from './verification-types.ts'
 import { redactSecrets } from './tools.ts'
-import {
-  assertCommandProtocol,
-  commandVerdict,
-} from './verification-command-verdict.ts'
-import {
-  wrapReadOnlyCommand,
-  wrapSandboxedInvocation,
-} from './execution-sandbox.ts'
+import { commandVerdict } from './verification-command-verdict.ts'
+import { runVerificationProcess } from './verification-process.ts'
+import { nodeInvocation, nodeVerdict } from './verification-node.ts'
+import { executionIssues, executionText } from './verification-execution.ts'
 
 export async function verifyCommand(
   obligation: VerificationObligation,
@@ -27,89 +22,40 @@ export async function verifyCommand(
   maxOutputBytes: number,
   mode: 'planned' | 'corrected'
 ): Promise<AcceptanceEvidence> {
-  const command = obligation.command
-  if (!command?.trim())
-    throw new Error('Acceptance command must be a non-empty string.')
-  operation.signal.throwIfAborted()
-  assertCommandProtocol(obligation)
-  const sandboxedInvocation =
-    mode === 'corrected'
-      ? await wrapReadOnlyCommand(root, command, operation.signal)
-      : await wrapSandboxedInvocation(
-          root,
-          '/bin/sh',
-          ['-c', command],
-          operation.signal
-        )
-  operation.signal.throwIfAborted()
-  operation.remainingMs()
-  const execution = await new Promise<{
-    code: number | null
-    stdout: string
-    stderr: string
-    truncated: boolean
-  }>((resolve, reject) => {
-    const child = spawn('/bin/bash', ['-c', sandboxedInvocation], {
-      cwd: root,
-      detached: process.platform !== 'win32',
-      env: { ...process.env, CI: '1' },
-    })
-    let stdout = Buffer.alloc(0)
-    let stderr = Buffer.alloc(0)
-    let truncated = false
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (stdout.length + chunk.length > maxOutputBytes) truncated = true
-      stdout = Buffer.concat([stdout, chunk]).subarray(-maxOutputBytes)
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr = Buffer.concat([stderr, chunk]).subarray(-maxOutputBytes)
-    })
-    const terminate = () => {
-      try {
-        if (process.platform !== 'win32' && child.pid)
-          process.kill(-child.pid, 'SIGKILL')
-        else child.kill('SIGKILL')
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') reject(error)
-      }
-    }
-    const abort = () => {
-      terminate()
-      reject(operation.signal.reason)
-    }
-    const timer = setTimeout(() => {
-      terminate()
-      reject(new Error('Verification command exhausted the remaining time.'))
-    }, operation.remainingMs())
-    operation.signal.addEventListener('abort', abort, { once: true })
-    const cleanup = () => {
-      clearTimeout(timer)
-      operation.signal.removeEventListener('abort', abort)
-    }
-    child.on('error', (error) => {
-      cleanup()
-      reject(error)
-    })
-    child.on('close', (code) => {
-      cleanup()
-      resolve({
-        code,
-        stdout: stdout.toString(),
-        stderr: redactSecrets(stderr.toString()),
-        truncated,
-      })
-    })
-  })
+  const check = obligation.execution
+  if (!check || !executionText(check).trim())
+    throw new Error('Acceptance check must be a non-empty string.')
+  const [issue] = executionIssues(check, 'execution', true)
+  if (issue) throw new Error(issue.message)
+  const node = check.kind === 'node'
+  const command = node ? nodeInvocation() : check.command
+  const execution = await runVerificationProcess(
+    root,
+    command,
+    node ? check.source : '',
+    operation,
+    maxOutputBytes,
+    mode
+  )
   const result: AcceptanceEvidence = {
     obligationId: obligation.id,
     criterionId: obligation.criterionId,
     expected: obligation.expected,
-    ...commandVerdict(execution.code, execution.stdout, execution.truncated),
+    ...(node ? nodeVerdict : commandVerdict)(
+      execution.code,
+      execution.stdout,
+      execution.truncated
+    ),
     method: obligation.method,
+    executionKind: check.kind,
     artifacts: [],
     identity,
     attempt,
-    reproduction: command,
+    reproduction: node
+      ? 'Run the saved Node source from repository root with fs and path via ' +
+        command +
+        ' (source on stdin)'
+      : redactSecrets(command),
   }
   if (result.outcome === 'inconclusive')
     result.actual += [execution.stderr, redactSecrets(execution.stdout)]
@@ -122,7 +68,9 @@ export async function verifyCommand(
     JSON.stringify(
       {
         ...result,
-        command,
+        execution: node
+          ? { kind: check.kind, source: redactSecrets(check.source) }
+          : { ...check, command: redactSecrets(check.command) },
         exitCode: execution.code,
         stdout: redactSecrets(execution.stdout),
         stderr: execution.stderr,

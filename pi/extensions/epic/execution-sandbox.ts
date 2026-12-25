@@ -143,3 +143,22 @@ export async function wrapSandboxedInvocation(
     signal
   )
 }
+
+// Enforce isolation for every filesystem lookup, including recursive searches
+// and symlink targets. The parent owns the agent logs and submission context.
+export async function wrapSourceReviewInvocation(
+  root: string,
+  command: string,
+  args: string[],
+  signal: AbortSignal | undefined
+): Promise<string> {
+  await initializeExecutionSandbox(root)
+  const { filesystem } = executionSandboxConfig(root)
+  const history = path.join(realpathSync(root), '.pi', 'epics')
+  return SandboxManager.wrapWithSandbox(
+    quoteProcessInvocation(command, args),
+    undefined,
+    { filesystem: { ...filesystem, denyRead: [...filesystem.denyRead, history] } },
+    signal
+  )
+}

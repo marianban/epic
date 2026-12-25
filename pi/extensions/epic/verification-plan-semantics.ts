@@ -1,10 +1,21 @@
-import { shellSyntaxError, shellSyntaxTimeoutMs } from './shell-syntax.ts'
-import { listsGitChanges } from './project-changes.ts'
+import { executionIssues } from './verification-execution.ts'
+import { safeSourcePath } from './source-path.ts'
 import { isRepositoryRelativePath } from './review-paths.ts'
 import { compilePlaywrightCode } from './browser-playwright.ts'
-import { regexSyntaxError } from './command-syntax.ts'
-import type { ApprovedCriterion } from './verification-contract.ts'
+import type {
+  ApprovedCriterion,
+  VerificationMethod,
+} from './verification-contract.ts'
 import type { PlanValidationIssue } from './plan-validation-error.ts'
+
+const fields: Record<VerificationMethod, string[]> = {
+  automated: ['execution', 'steps'],
+  static: ['execution'],
+  agent_browser: ['steps'],
+  source_review: ['question', 'pathHints'],
+  human_only: ['reason'],
+  project_changes: ['changeCheck', 'paths'],
+}
 
 type FieldUsable = (path: string) => boolean
 
@@ -29,7 +40,13 @@ export function browserStepSemanticIssues(
       compilePlaywrightCode(value.code)
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
-      return [{ path: `${path}.code`, code: 'invalid_playwright', message: error.message }]
+      return [
+        {
+          path: `${path}.code`,
+          code: 'invalid_playwright',
+          message: error.message,
+        },
+      ]
     }
   }
   if (
@@ -123,7 +140,14 @@ export function planSemanticIssues(
       const actions: unknown[] = []
       obligation.steps.forEach((step: unknown, stepIndex: number) => {
         const stepPath = `${prefix}.steps[${stepIndex}]`
-        issues.push(...browserStepSemanticIssues(step, stepPath, usable, scenarioVersion !== undefined))
+        issues.push(
+          ...browserStepSemanticIssues(
+            step,
+            stepPath,
+            usable,
+            scenarioVersion !== undefined
+          )
+        )
         actions.push(
           isPlanObject(step) && usable(`${stepPath}.action`)
             ? step.action
@@ -146,52 +170,101 @@ export function planSemanticIssues(
           'expected an observation/assertion (text, visible, or inspect)'
         )
     }
-    if (obligation.command !== undefined && obligation.commandProtocol !== 'verdict-v1')
-      add(`${prefix}.commandProtocol`, 'invalid_command_protocol', 'Incompatible acceptance command. Expected commandProtocol verdict-v1.')
-    if (scenarioVersion !== undefined && typeof obligation.command === 'string') {
-      const shellError = shellSyntaxError(obligation.command, shellSyntaxTimeoutMs)
-      if (shellError) add(`${prefix}.command`, 'invalid_shell_syntax', shellError)
-      else {
-        const error = regexSyntaxError(obligation.command)
-        if (error) add(`${prefix}.command`, 'invalid_regex', error)
-      }
-    }
-    if (typeof obligation.command === 'string' && listsGitChanges(obligation.command, true))
-      add(prefix + '.command', 'git_change_command', 'Use method project_changes instead of parsing Git changes.')
+    if (obligation.execution !== undefined && usable(prefix + '.execution'))
+      issues.push(
+        ...executionIssues(
+          obligation.execution,
+          prefix + '.execution',
+          scenarioVersion !== undefined
+        )
+      )
     if (!methodKnown) return
+    const allowed = new Set([
+      'id',
+      'method',
+      'criterionId',
+      'expected',
+      ...fields[obligation.method as VerificationMethod],
+    ])
+    for (const key of Object.keys(obligation))
+      if (!allowed.has(key))
+        add(
+          prefix + '.' + key,
+          'unexpected_field',
+          'Remove this field for ' + obligation.method + '.'
+        )
+    if (obligation.method === 'source_review') {
+      if (obligation.question === undefined)
+        add(
+          prefix + '.question',
+          'required',
+          'Describe the source relationship to trace.'
+        )
+      if (Array.isArray(obligation.pathHints))
+        obligation.pathHints.forEach((file, i) => {
+          if (!safeSourcePath(file))
+            add(
+              prefix + '.pathHints[' + i + ']',
+              'invalid_path',
+              'Expected a safe repository-relative source path.'
+            )
+        })
+    }
     if (obligation.method === 'project_changes') {
-      for (const key of ['command', 'commandProtocol', 'steps', 'reason'])
-        if (obligation[key] !== undefined)
-          add(prefix + '.' + key, 'unexpected_field', 'Remove this field for project_changes.')
       if (obligation.changeCheck === undefined)
-        add(prefix + '.changeCheck', 'missing_check', 'Choose changed, unchanged, only or scope.')
+        add(
+          prefix + '.changeCheck',
+          'missing_check',
+          'Choose changed, unchanged, only or scope.'
+        )
       if (obligation.changeCheck === 'scope') {
         if (obligation.paths !== undefined)
-          add(prefix + '.paths', 'unexpected_field', 'Scope uses the full task diff, omit paths.')
+          add(
+            prefix + '.paths',
+            'unexpected_field',
+            'Scope uses the full task diff, omit paths.'
+          )
       } else if (obligation.paths === undefined)
-        add(prefix + '.paths', 'missing_paths', 'Provide exact repository-relative paths.')
+        add(
+          prefix + '.paths',
+          'missing_paths',
+          'Provide exact repository-relative paths.'
+        )
       else if (Array.isArray(obligation.paths))
         obligation.paths.forEach((file, i) => {
-          if (!isRepositoryRelativePath(file) || file === '.pi' || file.startsWith('.pi/') || /[*?]/.test(file))
-            add(prefix + '.paths[' + i + ']', 'invalid_path', 'Expected a literal application path outside .pi/.')
+          if (
+            !isRepositoryRelativePath(file) ||
+            file === '.pi' ||
+            file.startsWith('.pi/') ||
+            /[*?]/.test(file)
+          )
+            add(
+              prefix + '.paths[' + i + ']',
+              'invalid_path',
+              'Expected a literal application path outside .pi/.'
+            )
         })
-    } else if (obligation.changeCheck !== undefined || obligation.paths !== undefined)
-      add(prefix, 'unexpected_field', 'changeCheck and paths require method project_changes.')
+    }
     if (
       obligation.method === 'automated' &&
-      obligation.command === undefined &&
-      obligation.steps === undefined
+      obligation.steps !== undefined &&
+      obligation.execution !== undefined
     )
       add(
-        prefix,
-        'missing_execution',
-        'expected a command or browser scenario for an automated obligation'
+        prefix + '.execution',
+        'mixed_execution',
+        'Choose execution or browser steps.'
       )
-    if (obligation.method === 'static' && obligation.command === undefined)
+    if (
+      (obligation.method === 'static' ||
+        (obligation.method === 'automated' &&
+          obligation.steps === undefined)) &&
+      obligation.execution === undefined
+    )
       add(
-        `${prefix}.command`,
+        prefix + '.execution',
         'missing_execution',
-        'expected a command for independently executed static evidence'
+        'Provide a typed execution for this check.'
       )
     if (
       obligation.method === 'human_only' &&

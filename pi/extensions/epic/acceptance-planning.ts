@@ -1,3 +1,4 @@
+import { IncompatibleLedgerError } from './ledger-version.ts'
 import { reviewAcceptancePlan } from './acceptance-plan-review.ts'
 import { nextReviewHistory, type ReviewHistory, type ReviewScope } from './acceptance-review-scope.ts'
 import { randomUUID } from 'node:crypto'
@@ -307,6 +308,7 @@ export async function prepareAcceptancePlan(
       verificationReadiness: undefined,
     }
   } catch (error) {
+    if(error instanceof IncompatibleLedgerError) throw error
     const failure =
       error instanceof AcceptancePlanningError
         ? error

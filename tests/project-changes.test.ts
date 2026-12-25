@@ -88,7 +88,7 @@ test('plan validation rejects generated change commands and ambiguous project ch
   ]) {
     assert.throws(
       () =>
-        validate({ method: 'static', command, commandProtocol: 'verdict-v1' }),
+        validate({ method: 'static', execution:{kind:'shell', command, commandProtocol: 'verdict-v1'} }),
       /project_changes/
     )
     assert.equal(listsGitChanges(command, false), true)

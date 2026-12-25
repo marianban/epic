@@ -1,3 +1,4 @@
+import { sourceReviewContract } from './source-review-submission.ts'
 import type { ReviewScope } from './acceptance-review-scope.ts'
 import { acceptanceReviewContract } from './acceptance-review-submission.ts'
 import { planContract, type PlanContext } from './plan-submission.ts'
@@ -14,6 +15,7 @@ export type SubmissionContext =
   | ({ kind: 'plan' } & PlanContext)
   | ({ kind: 'task_plan' } & TaskPlanContext)
   | { kind: 'acceptance_plan_review'; scope: ReviewScope }
+  | { kind: 'source_review'; root: string; ids: string[] }
   | { kind: 'review'; context: FindingReviewContext }
   | {
       kind: 'browser_evidence_review'
@@ -33,6 +35,8 @@ export function resolveSubmission(
       return taskPlanContract(input)
     case 'acceptance_plan_review':
       return acceptanceReviewContract(input.scope)
+    case 'source_review':
+      return sourceReviewContract(input.root, input.ids)
     case 'review':
       return reviewContract(input.context)
     case 'browser_evidence_review':
@@ -51,7 +55,7 @@ export function checkSubmissionRole(
     'plan-reviewer': ['plan'],
     'task-planner': ['task_plan'],
     'verification-plan-reviewer': ['acceptance_plan_review'],
-    reviewer: ['review', 'browser_evidence_review'],
+    reviewer: ['review', 'source_review', 'browser_evidence_review'],
   }
   if (
     submission?.kind === 'plan' &&

@@ -16,6 +16,7 @@ import { projectActorSystemSnapshot } from '../pi/extensions/epic/machines/actor
 import {
   appendEvent,
   loadActiveEpic,
+  ensureNoActiveEpic,
   saveState,
 } from '../pi/extensions/epic/persistence.ts'
 import { EpicRuntime } from '../pi/extensions/epic/runtime.ts'
@@ -837,4 +838,31 @@ test('planner questions trigger focused discovery before human review', async ()
   assert.deepEqual(rounds, [[], ['Where? (Find owner)']])
   assert.deepEqual(actor.getSnapshot().value, { planning: 'awaitingReview' })
   actor.stop()
+})
+
+test('startup checks terminal status without consuming an old ledger', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'epic-start-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  await ensureNoActiveEpic(root)
+  const state = domain(root)
+  const save = (value: unknown) => saveState(state, {
+    schemaVersion: 14,
+    machineVersion: 15,
+    epicId: state.epicId,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    snapshot: { value, context: { state } },
+  })
+  await save('idle')
+  await assert.rejects(ensureNoActiveEpic(root), /already active/)
+  const file = path.join(root, '.pi/epics/runs/run-1/artifacts/task-1-verification.json')
+  const original = JSON.stringify({ formatVersion: 4 })
+  await fs.writeFile(file, original)
+  await assert.rejects(ensureNoActiveEpic(root), /format: 4; required 5/)
+  for (const terminal of ['completed', 'failed']) {
+    await save({ terminal })
+    await ensureNoActiveEpic(root)
+    await assert.rejects(loadActiveEpic(root), /format: 4; required 5/)
+    assert.equal(await fs.readFile(file, 'utf8'), original)
+  }
 })

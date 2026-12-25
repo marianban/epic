@@ -8,8 +8,9 @@ import type {
 } from './types.ts'
 import type { BrowserProbe, RecordedBrowserConclusion } from './browser-evidence-types.ts'
 
-import type { ApprovedCriterion, VerificationMethod, VerificationPlan } from './verification-contract.ts'
-export type { ApprovedCriterion, BrowserStep, VerificationMethod, VerificationObligation, VerificationPlan } from './verification-contract.ts'
+import type { BoundSourceRange } from './source-path.ts'
+import type { ApprovedCriterion, VerificationMethod, VerificationExecution, VerificationPlan } from './verification-contract.ts'
+export type { VerificationExecution, ApprovedCriterion, BrowserStep, VerificationMethod, VerificationObligation, VerificationPlan } from './verification-contract.ts'
 export type EvidenceGap =
   'human_only' | 'blocked' | 'not_attempted' | 'inconclusive'
 export type CriterionStatus =
@@ -34,6 +35,12 @@ export interface AcceptanceEvidence {
   attempt: number
   /** Verification attempt identifier, independent of candidate file contents. */
   identity: string
+  source?: {
+    explanation: string
+    candidateRevision: number
+    references: BoundSourceRange[]
+  }
+  executionKind?: VerificationExecution['kind']
   reproduction?: string
   correctionExhausted?: boolean
   conclusion?: RecordedBrowserConclusion
@@ -67,7 +74,7 @@ export interface BrowserEvidenceReview {
 export interface CommandCorrection {
   obligationId: string
   diagnostic: string
-  command?: string
+  execution?: VerificationExecution
 }
 export interface VerificationCycle {
   kind: 'initial_full' | 'targeted' | 'final_full'
@@ -153,7 +160,7 @@ export interface HumanRepairRequest {
 }
 export interface TaskVerificationRecord {
   initialImplementation?: ImplementationNote
-  formatVersion: 4
+  formatVersion: typeof import('./ledger-version.ts').ledgerVersion
   findings: RegisteredFinding[]
   findingReviews: FindingReviewRecord[]
   schedule: VerificationSchedule

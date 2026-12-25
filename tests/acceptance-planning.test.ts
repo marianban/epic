@@ -472,6 +472,22 @@ test('semantic review returns defects to the planner and only freezes the approv
   assert.equal(f.reviewPrompts.length, 2)
 })
 
+test('format 4 preflight leaves the ledger and planning history untouched', async (t) => {
+  const f = await fixture(t, [])
+  const data = JSON.stringify({ formatVersion: 4 })
+  await fs.mkdir(path.dirname(f.store.file), { recursive: true })
+  await fs.writeFile(f.store.file, data)
+  const before = await loadEpicEvents(f.state)
+  await assert.rejects(f.services.prepareVerification(f.state), (error) => {
+    assert.ok(error instanceof Error && error.message.includes(f.store.file))
+    assert.match(error.message, /format: 4; required 5/)
+    return true
+  })
+  assert.equal(await fs.readFile(f.store.file, 'utf8'), data)
+  assert.deepEqual(await loadEpicEvents(f.state), before)
+  assert.equal(f.prompts.length, 0)
+})
+
 test('resume after final rejection restores the candidate and resets submission allowances', async (t) => {
   const f = await fixture(t, [
     ...Array<string>(4).fill(malformedPlan()),

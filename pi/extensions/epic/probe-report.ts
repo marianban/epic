@@ -48,7 +48,7 @@ export function reportableCommands({
     .filter(
       (o) =>
         o.criterionId === target.id &&
-        o.command &&
+        o.execution &&
         !o.steps &&
         last?.evidence.some(
           (e) => e.obligationId === o.id && e.outcome === 'fail'

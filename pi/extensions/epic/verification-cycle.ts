@@ -1,3 +1,5 @@
+import { independentFindings } from './source-findings.ts'
+import { collectSourceReview } from './source-review.ts'
 import { collectProjectChanges, verifyProjectChanges } from './verification-project-changes.ts'
 import { taskHistory } from './task-history.ts'
 import { findingReviewContext, reconcileFindings } from './finding-reconciliation.ts'
@@ -121,7 +123,7 @@ export async function executeVerificationCycle(
         }
       }
       for (const obligation of plan.obligations.filter(
-        (o) => o.method !== 'agent_browser'
+        (o) => o.method !== 'agent_browser' && o.method !== 'source_review'
       )) {
         try {
           operation.remainingMs()
@@ -144,7 +146,7 @@ export async function executeVerificationCycle(
             result = await verifyProjectChanges(state, snapshot, obligation, identity, cycle.attempt, undefined)
           } else if (obligation.steps && browser)
             result = await browser.scenario(obligation, obligation.steps)
-          else if (obligation.command)
+          else if (obligation.execution)
             result = await retry(() =>
               verifyPlannedCommand(
                 state, plan, obligation, cycle, record, store, root, operation, dependencies
@@ -299,12 +301,14 @@ export async function executeVerificationCycle(
     } finally {
       await browser?.close()
     }
+    await collectSourceReview(state,cycle,operation,dependencies.reviewSource,retry)
     const validated = await validateAcceptanceEvidence(
       cycle.evidence,
       plan,
       identity,
       cycle.attempt,
-      root
+      root,
+      {root:state.repositoryRoot,candidateRevision:cycle.candidateRevision}
     )
     cycle.evidence = validated.evidence
     cycle.problems.push(...obligationProblems(validated.problems, plan))
@@ -363,7 +367,7 @@ export async function executeVerificationCycle(
           dependencies.review(state, cycle, { ...operation, taskHistory: taskHistory(record, 'reviewer') }, context)
         )
         state = reviewed.state
-        cycle.review = await acceptReview(reviewed.result, context, 'semantic')
+        cycle.review = await acceptReview(independentFindings(reviewed.result,cycle.evidence), context, 'semantic')
         if (snapshot && scopes.length) {
           const results = []
           for (const obligation of scopes)

@@ -6,6 +6,7 @@ import * as path from 'node:path'
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent'
 import {
   appendEvent,
+  ensureNoActiveEpic,
   loadActiveEpic,
   persistEpic,
   saveState,
@@ -243,27 +244,6 @@ export async function epicStatus(ctx: ExtensionContext): Promise<void> {
     runtime.stop()
   }
 }
-async function ensureNoActiveEpic(root: string): Promise<void> {
-  try {
-    const envelope = await loadActiveEpic(root)
-    const domain = domainFromActorSnapshot(envelope.snapshot)
-    const snapshot = envelope.snapshot as {
-      value: unknown
-      children?: Record<string, unknown>
-    }
-    const { projectActorSystemSnapshot } =
-      await import('./machines/actor-system-projection.ts')
-    const boundary = projectActorSystemSnapshot(snapshot)
-    if (boundary.wait !== 'terminal')
-      throw new Error(
-        `Epic ${domain.epicId} is already active at stage ${boundary.stage}.`
-      )
-  } catch (error) {
-    if (error instanceof Error && !/ENOENT|no such file/i.test(error.message))
-      throw error
-  }
-}
-
 export async function submitTaskDecision(ctx: ExtensionContext, request: import('./verification-types.ts').TaskDecisionRequest): Promise<void> {
   const view = await active(ctx, { type: 'TASK.DECIDE', request })
   if (view.boundary.task?.failureReason) throw new Error(view.boundary.task.failureReason)

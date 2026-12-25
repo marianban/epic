@@ -67,7 +67,7 @@ export function summarizeVerificationCycle(cycle: VerificationCycle) {
     evidence: cycle.evidence.map((evidence) => ({
       ...evidence,
       actual:
-        evidence.outcome === 'pass' && evidence.artifacts.length && !evidence.conclusion
+        evidence.outcome === 'pass' && evidence.artifacts.length && !evidence.source && !evidence.conclusion
           ? 'Passed; see evidence artifact.'
           : preview(evidence.actual),
     })),

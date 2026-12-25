@@ -1,3 +1,4 @@
+import { registerCheckTool } from './verification-check-tool.ts'
 import { registerShellValidationTool } from './shell-validation-tool.ts'
 import { registerProjectChangesTool, listsGitChanges } from './project-changes.ts'
 import * as path from 'node:path'
@@ -51,9 +52,28 @@ export function redactSecrets(value: string): string {
 export default function epicToolGuard(pi: ExtensionAPI): void {
   const root = process.cwd()
   const role = process.env.PI_EPIC_ROLE ?? 'unknown'
-  registerShellValidationTool(pi)
+  const sourceReview = process.env.PI_EPIC_SOURCE_REVIEW === '1'
+  if (!sourceReview) {
+    registerShellValidationTool(pi)
+    registerCheckTool(pi)
+  }
   registerProjectChangesTool(pi, root, process.env.PI_EPIC_TASK_BASELINE)
   pi.on('tool_call', (event) => {
+    if (
+      sourceReview &&
+      ![
+        'read',
+        'grep',
+        'find',
+        'ls',
+        'inspect_project_changes',
+        'submit_source_review',
+      ].includes(event.toolName)
+    )
+      return {
+        block: true,
+        reason: 'Source review permits only read-only inspection.',
+      }
     const input = event.input as Record<string, unknown>
     const candidate = String(input.file_path ?? input.path ?? '')
     if (
@@ -62,6 +82,14 @@ export default function epicToolGuard(pi: ExtensionAPI): void {
       event.toolName === 'find' ||
       event.toolName === 'ls'
     ) {
+      if (
+        sourceReview &&
+        /(?:^|[/\\])\.pi[/\\]epics(?:[/\\]|$)/i.test(candidate)
+      )
+        return {
+          block: true,
+          reason: 'Previous epic artifacts are excluded from source review.',
+        }
       if (candidate && isSecretPath(candidate))
         return {
           block: true,
@@ -82,7 +110,10 @@ export default function epicToolGuard(pi: ExtensionAPI): void {
     if (event.toolName === 'bash') {
       const command = String(input.command ?? '')
       if (listsGitChanges(command, false))
-        return { block: true, reason: 'Use inspect_project_changes to list application changes.' }
+        return {
+          block: true,
+          reason: 'Use inspect_project_changes to list application changes.',
+        }
       if (process.env.PI_EPIC_SANDBOX !== '1')
         return {
           block: true,

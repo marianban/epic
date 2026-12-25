@@ -127,9 +127,15 @@ export const verificationMethodSchema = oneOf([
   'automated',
   'agent_browser',
   'static',
+  'source_review',
   'project_changes',
   'human_only',
 ])
+export const executionSchema = union([
+  obj({ kind: lit('node'), source: text }),
+  obj({ kind: lit('shell'), command: text, commandProtocol: lit('verdict-v1') }),
+])
+export type VerificationExecution = Static<typeof executionSchema>
 export const verificationObligationSchema = obj(
   {
     id: text,
@@ -138,8 +144,9 @@ export const verificationObligationSchema = obj(
     method: verificationMethodSchema,
     changeCheck: opt(oneOf(['changed', 'unchanged', 'only', 'scope'])),
     paths: opt(arr(text, { minItems: 1 })),
-    command: opt(text),
-    commandProtocol: opt(lit('verdict-v1')),
+    execution: opt(executionSchema),
+    question: opt(text),
+    pathHints: opt(arr(text, { minItems: 1, uniqueItems: true })),
     steps: opt(arr(browserStepSchema, { minItems: 1 })),
     reason: opt(str()),
   },

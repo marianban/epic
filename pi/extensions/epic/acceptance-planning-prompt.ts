@@ -51,8 +51,10 @@ export function scenarioPlanningPrompt(
       criterionId: 'example:AC1',
       expected: 'The counter starts at zero.',
       method: 'automated',
-      commandProtocol: 'verdict-v1',
-      command: `node -e 'const n=require("./counter.cjs").initialCount; const ok=n===0; console.log(JSON.stringify({outcome:ok?"pass":"fail",observation:"Initial count "+n})); process.exitCode=ok?0:10'`,
+      execution: {
+        kind: 'node',
+        source: `const n = JSON.parse(fs.readFileSync('counter.json','utf8')).initialCount; return { passed:n===0, observation:'Initial count '+n }`,
+      },
     },
     {
       id: 'example:AC1:O2',
@@ -65,8 +67,19 @@ export function scenarioPlanningPrompt(
       criterionId: 'example:AC1',
       expected: 'Package declares a build script.',
       method: 'static',
-      commandProtocol: 'verdict-v1',
-      command: `node -e 'const s=require("./package.json").scripts?.build; console.log(JSON.stringify({outcome:s?"pass":"fail",observation:"Build script "+s})); process.exitCode=s?0:10'`,
+      execution: {
+        kind: 'node',
+        source: `const s=JSON.parse(fs.readFileSync('package.json','utf8')).scripts?.build; return {passed:!!s,observation:'Build script '+s}`,
+      },
+    },
+    {
+      id: 'example:AC1:O7',
+      criterionId: 'example:AC1',
+      method: 'source_review',
+      expected: 'Both initial positions derive from active scene dimensions.',
+      question:
+        'Trace Scale Manager dimensions through any helpers to both paddle and ball placement.',
+      pathHints: ['src/GameScene.js'],
     },
     {
       id: 'example:AC1:O4',

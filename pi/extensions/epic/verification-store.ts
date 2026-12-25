@@ -1,6 +1,7 @@
 import { validatePendingReview } from './pending-acceptance-review.ts'
 import { validateVerificationPlan } from './verification-plan.ts'
-import { assertCommandProtocol } from './verification-command-verdict.ts'
+import { assertLedgerVersion, ledgerVersion } from './ledger-version.ts'
+import { validateCycleChecks } from './persisted-verification.ts'
 import { implementationNote } from './task-history.ts'
 import { validateFindingHistory } from './finding-reconciliation.ts'
 import { canRepairItem, repairItemUsage } from './repair-allowance.ts'
@@ -41,8 +42,7 @@ export class VerificationStore {
     const value = JSON.parse(
       await fs.readFile(this.file, 'utf8')
     ) as TaskVerificationRecord
-    if (value?.formatVersion !== 4)
-      throw new Error(`Incompatible task verification ledger format: ${String(value?.formatVersion)}; required 4. No migration was applied.`)
+    assertLedgerVersion(this.file,value)
     if (!value.schedule || !['initial_full', 'targeted', 'final_full', 'done'].includes(value.schedule.phase) ||
         !Array.isArray(value.schedule.queue) || !Array.isArray(value.schedule.deferred) ||
         typeof value.schedule.finalRequired !== 'boolean')
@@ -59,9 +59,14 @@ export class VerificationStore {
     )
       throw new Error('Invalid task verification ledger.')
     if (value.pendingReview !== undefined) validatePendingReview(value)
-    value.plan?.obligations.forEach(assertCommandProtocol)
-    if (value.plan?.obligations.some(o => o.method === 'project_changes'))
-      validateVerificationPlan(value.plan, value.criteria, value.criterionVersion)
+    if (value.plan)
+      validateVerificationPlan(
+        value.plan,
+        value.criteria,
+        value.criterionVersion
+      )
+    for (const { plan } of value.plans)
+      validateVerificationPlan(plan, plan.criteria, plan.criterionVersion)
     validateFindingHistory(value.findings, value.findingReviews)
     validateManualReviews(value)
     validateFailureDecisions(value)
@@ -75,21 +80,10 @@ export class VerificationStore {
     for (const review of value.findingReviews) {
       if (!value.cycles.some(c => c.id === review.cycleId)) throw new Error('Finding review references an unknown cycle.')
     }
+    for (const cycle of value.report?.history ?? []) validateCycleChecks(cycle)
+    if(value.report?.cycle) validateCycleChecks(value.report.cycle)
     for (const cycle of value.cycles) {
-      if (cycle.commandCorrections !== undefined && (
-        !Array.isArray(cycle.commandCorrections) ||
-        cycle.commandCorrections.some(entry => {
-          const original = cycle.plan?.obligations.find(o => o.id === entry?.obligationId)
-          return !original?.command || typeof entry.diagnostic !== 'string' || !entry.diagnostic.trim() ||
-            (entry.command !== undefined && (typeof entry.command !== 'string' ||
-              !entry.command.trim() || entry.command.trim() === original.command.trim()))
-        })
-      )) throw new Error('Invalid persisted verification command correction.')
-      for (const correction of cycle.commandCorrections ?? []) {
-        const original = cycle.plan?.obligations.find(o => o.id === correction.obligationId)
-        if (original && correction.command)
-          assertCommandProtocol({ ...original, command: correction.command })
-      }
+      validateCycleChecks(cycle)
       if (cycle.review) validateReviewResult(cycle.review)
       if (!['initial_full', 'targeted', 'final_full'].includes(cycle.kind) ||
           typeof cycle.completed !== 'boolean' || !Number.isSafeInteger(cycle.candidateRevision) || cycle.candidateRevision < 0 ||
@@ -183,7 +177,7 @@ export class VerificationStore {
     const task = state.tasks?.[state.currentTaskIndex]
     if (!task) throw new Error('Cannot freeze criteria without a task.')
     const record: TaskVerificationRecord = {
-      formatVersion: 4,
+      formatVersion: ledgerVersion,
       findings: [],
       findingReviews: [],
       schedule: { phase: 'initial_full', queue: [], deferred: [], finalRequired: false },

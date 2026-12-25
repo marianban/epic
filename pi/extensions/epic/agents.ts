@@ -1,3 +1,4 @@
+import { checkToolName } from './verification-check-tool.ts'
 import { shellValidationToolName } from './shell-validation-tool.ts'
 import {
   submissionCollector,
@@ -26,7 +27,7 @@ import {
   type AgentRunStdoutLog,
 } from './agent-runs.ts'
 import { redactSecrets } from './tools.ts'
-import { wrapSandboxedInvocation } from './execution-sandbox.ts'
+import { wrapSandboxedInvocation, wrapSourceReviewInvocation } from './execution-sandbox.ts'
 import { stripProtocolImageData } from './agent-image-log.ts'
 import {
   acceptancePlanToolName,
@@ -357,14 +358,18 @@ export async function runAgent(
       : options.acceptancePlan
         ? acceptancePlanToolName
         : undefined
+  const sourceReview = options.submission?.kind === 'source_review'
   const tools = profile.tools.filter((tool) => tool !== toolName)
   if (tools.some((tool) => tool.startsWith('submit_')))
     throw new Error('Unexpected submission tool in ' + role + ' profile.')
   const timeoutMs = options.timeoutMs
   if (!Number.isInteger(timeoutMs) || timeoutMs <= 0)
     throw new Error(`Agent timeout must be a positive integer: ${timeoutMs}`)
-  let systemPrompt = await readPrompt(root, profile.systemPromptPath)
-  systemPrompt += '\n\nUse inspect_project_changes for the list of application changes. Do not parse Git status or diff listings. You may still inspect file contents and patches.'
+  let systemPrompt = sourceReview
+    ? 'You are an independent read-only source Reviewer. Inspect actual files, including relevant unchanged helpers. Follow imports beyond path hints. Do not edit files, run checks or consult earlier conclusions. For each requested ID explain the trace proving a pass, the concrete contradiction proving a fail, or what is missing for inconclusive. Cite exact repository-relative line ranges for every pass and fail.'
+    : await readPrompt(root, profile.systemPromptPath)
+  systemPrompt +=
+    '\n\nUse inspect_project_changes for the list of application changes. Do not parse Git status or diff listings. You may still inspect file contents and patches.'
   if (options.packageSkills?.length) {
     if (!profile.tools.includes('read'))
       throw new Error(`${role} needs the read tool for package skills.`)
@@ -394,9 +399,17 @@ export async function runAgent(
     guard,
     '--tools',
     [
-      ...tools.filter(tool => tool !== 'inspect_project_changes' && tool !== shellValidationToolName),
+      ...tools.filter((tool) =>
+        sourceReview
+          ? ['read', 'grep', 'find', 'ls'].includes(tool)
+          : ![
+              'inspect_project_changes',
+              shellValidationToolName,
+              checkToolName,
+            ].includes(tool)
+      ),
       'inspect_project_changes',
-      shellValidationToolName,
+      ...(sourceReview ? [] : [shellValidationToolName, checkToolName]),
       ...(toolName ? [toolName] : []),
       ...(options.bridge
         ? ['browser_verify', 'browser_video_frames', 'browser_conclude']
@@ -436,6 +449,8 @@ export async function runAgent(
   if (profile.thinking) args.push('--thinking', profile.thinking)
   const promptDir = await fs.mkdtemp(path.join(tmpdir(), 'pi-epic-'))
   const childEnv: NodeJS.ProcessEnv = { ...process.env, PI_EPIC_ROLE: role }
+  if (sourceReview) childEnv.PI_EPIC_SOURCE_REVIEW = '1'
+  else delete childEnv.PI_EPIC_SOURCE_REVIEW
   delete childEnv.PI_EPIC_TASK_BASELINE
   if (options.taskBaselineSha) childEnv.PI_EPIC_TASK_BASELINE = options.taskBaselineSha
   delete childEnv.PI_EPIC_REPORTABLE_COMMANDS
@@ -474,7 +489,8 @@ export async function runAgent(
       childEnv.PI_EPIC_BROWSER_TOKEN = options.bridge.token
     }
     const invocation = getPiInvocation(args)
-    sandboxedInvocation = await wrapSandboxedInvocation(
+    const wrap = sourceReview ? wrapSourceReviewInvocation : wrapSandboxedInvocation
+    sandboxedInvocation = await wrap(
       root,
       invocation.command,
       invocation.args,

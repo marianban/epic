@@ -1,3 +1,4 @@
+import { validateSourceArtifact } from './source-artifact.ts'
 import { assertConclusionReview } from './browser-conclusion-review.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -12,7 +13,8 @@ export async function validateAcceptanceEvidence(
   plan: VerificationPlan,
   identity: string,
   attempt: number,
-  artifactRoot: string
+  artifactRoot: string,
+  candidate?: {root:string;candidateRevision:number}
 ): Promise<{ evidence: AcceptanceEvidence[]; problems: string[] }> {
   const evidence: AcceptanceEvidence[] = []
   const problems: string[] = []
@@ -63,6 +65,12 @@ export async function validateAcceptanceEvidence(
         throw new Error('Unsupported success/failure claim.')
       if (result.method === 'human_only' && result.outcome !== 'inconclusive')
         throw new Error('Human confirmation must be a recorded user decision.')
+      if (
+        result.method === 'source_review' &&
+        (result.source || result.outcome !== 'inconclusive') &&
+        result.artifacts.length !== 1
+      )
+        throw new Error('Expected one source review artifact.')
       assertSuspectedFailure(result.outcome, result.suspectedFailure)
       if (result.method === 'agent_browser' && !result.conclusion)
         throw new Error('Browser acceptance requires an explicit recorded conclusion.')
@@ -82,6 +90,11 @@ export async function validateAcceptanceEvidence(
           attachments?: string[]
           conclusion?: AcceptanceEvidence['conclusion']
           suspectedFailure?: AcceptanceEvidence['suspectedFailure']
+        }
+        if (result.method === 'source_review') {
+          if (!candidate) throw new Error('Missing reviewed candidate.')
+          validateSourceArtifact(data,result,candidate)
+          continue
         }
         if (
           data.identity !== identity ||

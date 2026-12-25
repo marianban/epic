@@ -1,3 +1,4 @@
+import { prepareAcceptancePlan } from '../pi/extensions/epic/acceptance-planning.ts'
 import { reportableCommands } from '../pi/extensions/epic/probe-report.ts'
 import { draftPlan } from './plan-fixture.ts'
 import {
@@ -74,6 +75,13 @@ function assertionCommand(expression: string): string {
   return `node -e "const ok=${expression}; console.log(JSON.stringify({outcome:ok?'pass':'fail',observation:ok?'Candidate is good':'Candidate defect'})); process.exitCode=ok?0:10"`
 }
 
+function shell(command: string) {
+  return {
+    kind: 'shell' as const,
+    commandProtocol: 'verdict-v1' as const,
+    command,
+  }
+}
 async function fixture(t: TestContext, repairs = 3, clock = realClock) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'acceptance-'))
   t.after(() => fs.rm(root, { recursive: true, force: true }))
@@ -125,8 +133,7 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
         criterionId: 'T1:AC1',
         expected: 'Candidate is good',
         method: 'automated',
-        commandProtocol: 'verdict-v1',
-        command: assertionCommand(`require('fs').readFileSync('candidate.txt','utf8') === 'good'`),
+        execution: shell(assertionCommand(`require('fs').readFileSync('candidate.txt','utf8') === 'good'`)),
       },
     ],
   }
@@ -179,6 +186,7 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
       await fs.writeFile(path.join(root, 'candidate.txt'), 'good')
       return current
     },
+    reviewSource: async () => { throw new Error('Unexpected source review') },
     correctCommand: async () => { throw new Error('Unexpected correction') },
     explore: async () => {
       throw new Error('Unexpected exploration')
@@ -1167,8 +1175,94 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
       { action: 'text' as const, selector: '#count', value: '1' },
     ],
   }
-  f.record.plan = { ...f.plan, obligations: [obligation] }
-  await f.store.write(f.record)
+  f.record.plan = {
+    ...f.plan,
+    obligations: [
+      obligation,
+      {
+        id: 'listener',
+        criterionId: 'T1:AC1',
+        method: 'source_review',
+        expected: 'The increment button has a click listener.',
+        question: 'Trace the button to the listener registration.',
+      },
+      {
+        id: 'mount',
+        criterionId: 'T1:AC1',
+        method: 'static',
+        expected: 'The counter has an output.',
+        execution: {
+          kind: 'node',
+          source: `const html=fs.readFileSync("counter.html","utf8"); return {passed:html.includes("<output"),observation:"output index "+html.indexOf("<output")}`,
+        },
+      },
+    ],
+  }
+  f.dependencies.reviewSource = async () => ({
+    results: [
+      {
+        obligationId: 'listener',
+        outcome: 'pass',
+        explanation: 'The click listener is attached to #increment.',
+        references: [{ path: 'counter.html', startLine: 3, endLine: 5 }],
+      },
+    ],
+  })
+  const mixed = f.record.plan
+  await prepareAcceptancePlan(state, {
+    clock: realClock,
+    retryLimit: 0,
+    repairLimit: 1,
+    initialize: async () => ({ ...f.record, plan: undefined }),
+    write: (record) => f.store.write(record),
+    persistPlan: async (plan) => {
+      const file = path.join(path.dirname(f.store.file), 'approved.json')
+      await fs.writeFile(file, JSON.stringify(plan))
+      return file
+    },
+    event: async () => undefined,
+    run: async () => ({
+      role: 'verification-planner',
+      exitCode: 0,
+      stdoutLogPath: 'fixture',
+      output: '',
+      stderr: '',
+      acceptancePlan: {
+        plan: mixed,
+        submissions: [{ callId: '1', accepted: true, issues: [] }],
+        exhausted: false,
+      },
+    }),
+    review: async (_prompt, _id, scope) => ({
+      role: 'verification-plan-reviewer',
+      exitCode: 0,
+      stdoutLogPath: 'fixture',
+      output: '',
+      stderr: '',
+      submission: {
+        kind: 'acceptance_plan_review',
+        value: {
+          approved: true,
+          summary: 'Implementation trace and browser behavior covered.',
+          inspectedObligationIds: scope.ids,
+          findings: [],
+          reconciliation: [],
+        },
+      },
+    }),
+  })
+  const checks = f.dependencies.checks
+  f.dependencies.checks = async (...args) => {
+    const checked = await checks(...args)
+    checked.result.passed = false
+    return checked
+  }
+  await runTaskVerification(state, new AbortController().signal, f.dependencies)
+  const blocked = await f.store.read()
+  assert.equal(blocked.cycles[0].completed, false)
+  assert.deepEqual(blocked.cycles[0].evidence, [])
+  assert.deepEqual(f.calls.splice(0), ['fast'])
+  f.dependencies.checks = checks
   f.dependencies.repair = async (current) => {
     assert.equal((await f.store.read()).invocations.at(-1)?.kind, 'repair')
     f.calls.push('repair')
@@ -1189,13 +1283,21 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
     'verified',
     JSON.stringify(record.report?.problems)
   )
-  assert.equal(record.cycles[0]?.smoke?.passed, true)
-  assert.equal(record.cycles[0]?.evidence[0]?.outcome, 'fail')
+  assert.equal(record.cycles[1]?.smoke?.passed, true)
+  assert.deepEqual(
+    record.cycles.slice(1).map((c) => c.evidence.map((e) => e.outcome)),
+    [
+      ['fail', 'pass', 'pass'],
+      ['pass', 'pass', 'pass'],
+      ['pass', 'pass', 'pass'],
+    ]
+  )
+  assert.equal(record.cycles[1]?.evidence[0]?.outcome, 'fail')
   assert.match(
-    record.cycles[0]?.evidence[0]?.actual ?? '',
+    record.cycles[1]?.evidence[0]?.actual ?? '',
     /Counter interaction defect/
   )
-  assert.equal(record.cycles[1]?.evidence[0]?.outcome, 'pass')
+  assert.equal(record.cycles[2]?.evidence[0]?.outcome, 'pass')
   assert.deepEqual(f.calls, [
     'fast',
     'full',
@@ -1788,7 +1890,7 @@ test('additional time explicitly resumes an interrupted repair within its existi
 test('final verification skips only the accepted command under a shared criterion', async t => {
   const f = await fixture(t, 0)
   const original = f.plan.obligations[0]
-  f.plan.obligations.push({ ...original, id: 'sibling', command: assertionCommand('true') })
+  f.plan.obligations.push({ ...original, id: 'sibling', execution: shell(assertionCommand('true')) })
   await f.store.write(f.record)
   await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
   const state = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
@@ -2511,8 +2613,7 @@ for (const regression of [false, true]) {
     f.record.criteria = names.map((name, i) => ({ id: `T1:AC${i + 1}`, text: `${name} is good` }))
     f.record.plan = { ...f.plan, criteria: f.record.criteria, obligations: names.map((name, i) => ({
       id: `file-${i}`, criterionId: `T1:AC${i + 1}`, expected: `${name} is good`, method: 'automated',
-      commandProtocol: 'verdict-v1',
-      command: assertionCommand(`require('fs').readFileSync('${name}','utf8') === 'good'`),
+      execution: shell(assertionCommand(`require('fs').readFileSync('${name}','utf8') === 'good'`)),
     })) }
     await f.store.write(f.record)
     f.dependencies.repair = async (state, feedback) => {
@@ -2543,11 +2644,30 @@ for (const regression of [false, true]) {
 test('persistent evidence gaps defer human review until other repairs and the final full pass finish', async t => {
   const f = await fixture(t, 1)
   await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  f.dependencies.reviewSource = async () => ({
+    results: [
+      {
+        obligationId: 'gap',
+        outcome: 'inconclusive',
+        explanation: 'The input is supplied by an unavailable external module.',
+      },
+    ],
+  })
   f.record.criteria.unshift({ id: 'T1:AC0', text: 'Unmeasurable behavior' })
-  f.record.plan = { ...f.plan, criteria: f.record.criteria, obligations: [
-    { id: 'gap', criterionId: 'T1:AC0', expected: 'Unmeasurable behavior', method: 'static' },
-    ...f.plan.obligations,
-  ] }
+  f.record.plan = {
+    ...f.plan,
+    criteria: f.record.criteria,
+    obligations: [
+      {
+        id: 'gap',
+        criterionId: 'T1:AC0',
+        expected: 'Unmeasurable behavior',
+        method: 'source_review',
+        question: 'Trace the missing input to its consumer.',
+      },
+      ...f.plan.obligations,
+    ],
+  }
   await f.store.write(f.record)
   await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
   const record = await f.store.read()
@@ -2804,11 +2924,11 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
   })
 }
 
-test('format 4 scoped ledger rejects malformed diagnostics and inspection coverage', async t => {
+test('format 5 scoped ledger rejects malformed diagnostics and inspection coverage', async t => {
   const f = await fixture(t)
   await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
   const record = await f.store.read()
-  assert.equal(record.formatVersion, 4)
+  assert.equal(record.formatVersion, 5)
   assert.ok(record.cycles[0].review)
   record.cycles[0].problems = [{ stage: 'obligation', obligationIds: ['unknown'], message: 'Invalid scope' }]
   await f.store.write(record)
@@ -3029,7 +3149,7 @@ test('format 2 ledgers are incompatible and remain unchanged', async t => {
   const f = await fixture(t)
   const serialized = JSON.stringify({ ...f.record, formatVersion: 2 })
   await fs.writeFile(f.store.file, serialized)
-  await assert.rejects(f.store.read(), /format: 2; required 4.*No migration/)
+  await assert.rejects(f.store.read(), /format: 2; required 5.*No migration/)
   assert.equal(await fs.readFile(f.store.file, 'utf8'), serialized)
 })
 
@@ -3065,9 +3185,9 @@ test('each criterion has three durable repair attempts and exhaustion does not b
   const f = await fixture(t, 3)
   f.record.criteria.push({ id: 'T1:AC2', text: 'Second behavior works' })
   f.plan.criteria = f.record.criteria
-  f.plan.obligations[0].command = assertionCommand('false')
+  f.plan.obligations[0].execution = shell(assertionCommand('false'))
   f.plan.obligations.push({ id: 'second', criterionId: 'T1:AC2', expected: 'Second behavior works',
-    method: 'automated', commandProtocol: 'verdict-v1', command: assertionCommand("require('fs').existsSync('second.txt')") })
+    method: 'automated', execution: shell(assertionCommand("require('fs').existsSync('second.txt')")) })
   f.record.plan = f.plan
   await f.store.write(f.record)
   f.dependencies.repair = async (state, feedback) => {
@@ -3180,7 +3300,7 @@ test('per-item ledger rejects old format and unscoped or over-budget repair usag
   const f = await fixture(t, 1)
   const old = JSON.stringify({ ...f.record, formatVersion: 3 })
   await fs.writeFile(f.store.file, old)
-  await assert.rejects(f.store.read(), /format: 3; required 4.*No migration/)
+  await assert.rejects(f.store.read(), /format: 3; required 5.*No migration/)
   assert.equal(await fs.readFile(f.store.file, 'utf8'), old)
   await f.store.write(f.record)
   await f.store.charge(f.record, 'repair', 'Defect', 'T1:AC1')
@@ -3196,7 +3316,7 @@ test('per-item ledger rejects old format and unscoped or over-budget repair usag
 
 test('multiple failed obligations in one AC share its three attempts', async t => {
   const f = await fixture(t, 3)
-  f.plan.obligations[0].command = assertionCommand('false')
+  f.plan.obligations[0].execution = shell(assertionCommand('false'))
   f.plan.obligations.push({ ...f.plan.obligations[0], id: 'another-obligation' })
   await f.store.write(f.record)
   f.dependencies.repair = async state => state
@@ -3211,10 +3331,11 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
   test(`broken acceptance command receives one bounded correction (${scenario})`, async t => {
     const f = await fixture(t)
     const obligation = f.plan.obligations[0]
-    const valid = obligation.command
+    assert.ok(obligation.execution?.kind === 'shell')
+    const valid = obligation.execution.command
     assert.ok(valid)
-    const broken = 'node -e "const pattern = /[/"'
-    obligation.command = broken
+    const broken = 'node -e "const pattern = new RegExp(String.fromCharCode(91))"'
+    obligation.execution = shell(broken)
     await f.store.write(f.record)
     if (scenario === 'fail') await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
     let corrections = 0
@@ -3231,7 +3352,7 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
       return {
         role: 'verification-planner', output: '', stderr: '', stdoutLogPath: 'test', exitCode: 0,
         acceptancePlan: {
-          plan: { ...f.plan, obligations: [{ ...obligation, command,
+          plan: { ...f.plan, obligations: [{ ...obligation, execution:shell(command),
             expected: scenario === 'weakened' ? 'Something else' : obligation.expected }] },
           submissions: [{ callId: '1', accepted: true, issues: [] }], exhausted: false,
         },
@@ -3240,7 +3361,7 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
     await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
     const record = await f.store.read()
     assert.equal(corrections, 1)
-    assert.equal(record.plan?.obligations[0].command, broken)
+    assert.deepEqual(record.plan?.obligations[0].execution, shell(broken))
     assert.equal(await fs.readFile(path.join(f.root, 'candidate.txt'), 'utf8'), 'good')
     assert.equal(record.invocations.filter(i => i.kind === 'repair').length, scenario === 'fail' ? 1 : 0)
     const first = record.cycles[0]
@@ -3269,9 +3390,10 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
 
 test('legacy exit-code-only verification plans are explicitly incompatible', async t => {
   const f = await fixture(t)
-  delete f.plan.obligations[0].commandProtocol
+  assert.ok(f.plan.obligations[0].execution)
+  Reflect.deleteProperty(f.plan.obligations[0].execution, 'commandProtocol')
   await f.store.write(f.record)
-  await assert.rejects(f.store.read(), /Incompatible acceptance command.*verdict-v1.*No migration/)
+  await assert.rejects(f.store.read(), /execution/)
 })
 
 test('live criteria follow persisted evidence, retries, repairs and task advancement', async t => {
@@ -3353,9 +3475,10 @@ for (const corrected of [true, false]) {
   test(`disputed failure uses one correction and requires fresh evidence (corrected ${corrected})`, async t => {
     const f = await fixture(t)
     const obligation = f.plan.obligations[0]
-    const valid = obligation.command
+    assert.ok(obligation.execution?.kind === 'shell')
+    const valid = obligation.execution.command
     const broken = String.raw`node -e 'const ok=/^\\w+$/.test(require("fs").readFileSync("candidate.txt","utf8"));console.log(JSON.stringify({outcome:ok?"pass":"fail", observation:"word check"}));process.exitCode=ok?0:10'`
-    obligation.command = broken
+    obligation.execution = shell(broken)
     await f.store.write(f.record)
     const evidence = 'Double escaping matches a literal backslash. Reading candidate.txt directly yielded good.'
     f.dependencies.repair = async (state, feedback, { repair }) => {
@@ -3376,7 +3499,7 @@ for (const corrected of [true, false]) {
       return {
         role: 'verification-planner', output: '', stderr: '', stdoutLogPath: 'test', exitCode: 0,
         acceptancePlan: {
-          plan: { ...f.plan, obligations: [{ ...obligation, command: corrected ? valid : broken }] },
+          plan: { ...f.plan, obligations: [{ ...obligation, execution:shell(corrected ? valid : broken) }] },
           submissions: [{ callId: '1', accepted: true, issues: [] }], exhausted: false,
         },
       }
@@ -3387,7 +3510,7 @@ for (const corrected of [true, false]) {
     assert.ok(prompts[0].includes(evidence))
     assert.ok(prompts[0].includes(obligation.expected))
     assert.equal(record.invocations.length, 1)
-    assert.equal(record.plan?.obligations[0].command, broken)
+    assert.deepEqual(record.plan?.obligations[0].execution, shell(broken))
     assert.deepEqual(record.cycles.map(c => c.evidence[0].outcome),
       corrected ? ['fail', 'pass', 'pass'] : ['fail', 'inconclusive', 'inconclusive'])
     assert.equal(record.report?.readiness, corrected ? 'verified' : 'needs_manual_confirmation')
@@ -3457,7 +3580,217 @@ test('missing scope assessment requires another review and cannot pass on Git ev
 
 test('saved generated Git change commands are diagnosed without migration', async t => {
   const f = await fixture(t)
-  f.plan.obligations[0].command = 'node -e \'require("child_process").execFileSync("git",["status","--short"])\''
+  f.plan.obligations[0].execution = shell('node -e \'require("child_process").execFileSync("git",["status","--short"])\'')
   await f.store.write(f.record)
   await assert.rejects(f.store.read(), /Incompatible Git change command.*project_changes/)
+})
+
+test('source batch retries once, repairs one contradiction and reuses a reliable Node correction', async (t) => {
+  const f = await fixture(t)
+  const scene = path.join(f.root, 'scene.js')
+  await fs.writeFile(
+    scene,
+    'background(this.scale.width)\npaddle(this.scale.width/2)\nball(480)'
+  )
+  const source = {
+    criterionId: 'T1:AC1',
+    method: 'source_review' as const,
+    expected: 'Initial x derives from width.',
+  }
+  f.plan.obligations = [
+    { ...source, id: 'ball', question: 'Trace width to the ball.' },
+    { ...source, id: 'paddle', question: 'Trace width to the paddle.' },
+    {
+      id: 'html',
+      criterionId: 'T1:AC1',
+      method: 'static',
+      expected: 'Scene exists',
+      execution: { kind: 'node', source: 'throw Error("broken probe")' },
+    },
+  ]
+  await f.store.write(f.record)
+  let calls = 0
+  f.dependencies.reviewSource = async (_, request) => {
+    assert.deepEqual(
+      request.obligations.map((o) => o.id),
+      ['ball', 'paddle']
+    )
+    if (++calls === 1) return { results: [] }
+    const broken = (await fs.readFile(scene, 'utf8')).includes('480')
+    return {
+      results: request.obligations.map((o) => {
+        const fail = broken && o.id === 'ball'
+        return {
+          obligationId: o.id,
+          outcome: fail ? 'fail' : 'pass',
+          explanation: fail
+            ? 'The ball uses a fixed x of 480.'
+            : 'The position uses half the active width.',
+          references: [{ path: 'scene.js', startLine: 1, endLine: 3 }],
+        }
+      }),
+    }
+  }
+  let corrections = 0
+  f.dependencies.correctCommand = async () => {
+    corrections++
+    return {
+      role: 'verification-planner',
+      output: '',
+      stderr: '',
+      stdoutLogPath: 'test',
+      exitCode: 0,
+      acceptancePlan: {
+        submissions: [{ callId: '1', accepted: true, issues: [] }],
+        exhausted: false,
+        plan: {
+          ...f.plan,
+          obligations: [
+            {
+              ...f.plan.obligations[2],
+              execution: {
+                kind: 'node',
+                source:
+                  'return {passed:fs.existsSync("scene.js"),observation:"checked scene.js"}',
+              },
+            },
+          ],
+        },
+      },
+    }
+  }
+  f.dependencies.repair = async (state, feedback) => {
+    assert.match(feedback, /scene.js:1-3/)
+    await fs.writeFile(
+      scene,
+      'const center=scale=>scale.width/2\npaddle(center(this.scale))\nball(center(this.scale))'
+    )
+    return state
+  }
+  await runTaskVerification(
+    f.state,
+    new AbortController().signal,
+    f.dependencies
+  )
+  const record = await f.store.read()
+  assert.equal(
+    record.report?.readiness,
+    'verified',
+    JSON.stringify(record.report?.problems)
+  )
+  assert.equal(calls, 4)
+  assert.equal(corrections, 1)
+  assert.deepEqual(
+    record.invocations.map((i) => i.kind),
+    ['infrastructure', 'repair']
+  )
+  assert.deepEqual(
+    record.cycles.map((c) => c.kind),
+    ['initial_full', 'targeted', 'final_full']
+  )
+  assert.equal(record.cycles[0].commandCorrections?.[0].execution?.kind, 'node')
+  const [before, after] = record.cycles.map((c) =>
+    c.evidence.filter((e) => e.source)
+  )
+  assert.deepEqual(
+    before.map((e) => e.outcome),
+    ['fail', 'pass']
+  )
+  assert.deepEqual(before[0].artifacts, before[1].artifacts)
+  assert.notEqual(
+    before[0].source?.references[0].digest,
+    after[0].source?.references[0].digest
+  )
+  await runTaskVerification(
+    f.state,
+    new AbortController().signal,
+    f.dependencies
+  )
+  assert.equal(corrections, 1)
+  assert.equal(calls, 5)
+})
+
+test('approval rejects stale citations while history stays readable', async (t) => {
+  const f = await fixture(t)
+  f.plan.obligations = [
+    {
+      id: 'scene',
+      criterionId: 'T1:AC1',
+      method: 'source_review',
+      expected: 'Center derives from width.',
+      question: 'Trace the width to center.',
+    },
+  ]
+  const file = path.join(f.root, 'scene.js')
+  await fs.writeFile(file, 'const center=width/2')
+  await f.store.write(f.record)
+  f.dependencies.reviewSource = async () => ({
+    results: [
+      {
+        obligationId: 'scene',
+        outcome: 'pass',
+        explanation: 'Center uses width/2.',
+        references: [{ path: 'scene.js', startLine: 1, endLine: 1 }],
+      },
+    ],
+  })
+  const state = await runTaskVerification(
+    f.state,
+    new AbortController().signal,
+    f.dependencies
+  )
+  const checklist = (await f.store.read()).manualReviews.at(-1)
+  assert.ok(checklist)
+  await decideTask(
+    state,
+    {
+      kind: 'update_manual_review',
+      identity: checklist.identity,
+      reportId: checklist.reportId,
+      itemId: checklist.items[0].id,
+      status: 'passed',
+      observation: 'Inspected scene.',
+      reason: 'Checked.',
+    },
+    realClock
+  )
+  await fs.writeFile(file, 'const center=480')
+  await assert.rejects(
+    decideTask(state, { kind: 'approve' }, realClock),
+    /Stale source reference/
+  )
+  assert.equal((await f.store.read()).decisions.length, 0)
+})
+
+test('interrupted source review cannot submit late evidence or trigger repair', async (t) => {
+  const f = await fixture(t)
+  const controller = new AbortController()
+  f.plan.obligations = [
+    {
+      id: 'source',
+      criterionId: 'T1:AC1',
+      method: 'source_review',
+      expected: 'Uses candidate',
+      question: 'Trace candidate input.',
+    },
+  ]
+  await f.store.write(f.record)
+  f.dependencies.reviewSource = async () => {
+    controller.abort()
+    return {
+      results: [
+        {
+          obligationId: 'source',
+          outcome: 'fail',
+          explanation: 'No consumer.',
+          references: [{ path: 'candidate.txt', startLine: 1, endLine: 1 }],
+        },
+      ],
+    }
+  }
+  await runTaskVerification(f.state, controller.signal, f.dependencies)
+  const record = await f.store.read()
+  assert.equal(record.cycles[0].completed, false)
+  assert.equal(record.cycles[0].evidence[0].gap, 'not_attempted')
+  assert.equal(record.invocations.length, 0)
 })

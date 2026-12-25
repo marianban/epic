@@ -1,3 +1,5 @@
+import { assertCurrentSourceEvidence } from './source-artifact.ts'
+import { dirname } from 'node:path'
 import { reviewFailures, failureRepairFeedback, canRepairReviewedTask } from './failure-review.ts'
 import { hasPendingFinalVerification } from './final-verification-status.ts'
 import {
@@ -158,6 +160,7 @@ export async function decideTask(
       lastVerificationReportPath: undefined,
     }
   }
+  await assertCurrentSourceEvidence(report,state.repositoryRoot,dirname(store.file))
   record.decisions.push({
     kind: 'approve',
     identity,
@@ -203,5 +206,6 @@ export async function assertAcceptedReport(
     throw new Error(
       'Checkpoint requires a completed review checklist and no actionable failures or likely failures.'
     )
+  await assertCurrentSourceEvidence(report,state.repositoryRoot,dirname(taskVerificationPath(state)))
   return report
 }

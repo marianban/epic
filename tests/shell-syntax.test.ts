@@ -39,6 +39,37 @@ test('child guard offers single and batch syntax checks with per-command diagnos
     },
   }
   epicToolGuard(guard as ExtensionAPI)
+  const checks = tools.find((t) => t.name === 'validate_verification_checks')
+  assert.ok(checks)
+  const compiled = await checks.execute(
+    'id',
+    {
+      checks: [
+        {
+          id: 'ok',
+          execution: { kind: 'node', source: 'throw Error("never run")' },
+        },
+        { id: 'bad', execution: { kind: 'node', source: 'return /[/' } },
+        {
+          id: 'shell',
+          execution: {
+            kind: 'shell',
+            command: 'if true',
+            commandProtocol: 'verdict-v1',
+          },
+        },
+      ],
+    },
+    undefined,
+    undefined,
+    {} as never
+  )
+  assert.deepEqual(
+    (compiled.details as { results: { valid: boolean }[] }).results.map(
+      (r) => r.valid
+    ),
+    [true, false, false]
+  )
   const tool = tools.find((t) => t.name === 'validate_shell_command')
   assert.ok(tool)
   const execute = (args: object) =>

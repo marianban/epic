@@ -109,7 +109,7 @@ flowchart TD
     Revise --> Review
     Review -->|Approve| Freeze["Freeze acceptance criteria"]
     Freeze --> Plan["Plan scenarios for every criterion"]
-    Plan -->|Optional| Check["Check syntax with validate_shell_command and fix errors"]
+    Plan -->|Optional| Check["Compile with validate_verification_checks and fix errors"]
     Check --> Submit
     Plan --> Submit["Submit the acceptance plan"]
     Submit --> Validate{"Local validation passes?"}
@@ -160,9 +160,10 @@ flowchart TD
     Fast{"Fast checks pass?"} -->|Yes| Full{"Full checks pass?"}
     Full -->|Yes| Browser{"Browser required?"}
     Browser -->|Yes| Ready{"Server and browser ready and smoke checks pass?"}
-    Browser -->|No| Evidence["Collect project changes, command results and browser evidence"]
+    Browser -->|No| Evidence["Collect project changes, Node or shell results and browser evidence"]
     Ready -->|Yes| Evidence
-    Evidence --> Review["Review implementation, change scope and raw evidence independently"]
+    Evidence --> Source["Review selected source questions in one read-only invocation when due"]
+    Source --> Review["Review implementation, change scope and raw evidence independently"]
     Review --> Queue[["3.1 Process repair queue"]]
     Fast -->|No| Queue
     Full -->|No| Queue
@@ -172,7 +173,7 @@ flowchart TD
 
 1. **Run required checks.** Fast checks run before full checks. A failed suite blocks later stages. Deferred checks run at the end of the epic.
 2. **Check browser readiness.** When `browser-smoke` or a browser scenario requires it, the extension starts the declared development server and browser, checks readiness and runtime errors, then closes both after browser verification.
-3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It collects [project changes](#project-changes) and runs commands, scripted browser scenarios and independent browser probes. Human-only obligations wait for your review.
+3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It collects [project changes](#project-changes) and runs typed checks, scripted browser scenarios and independent browser probes. The Reviewer then answers [source questions](#source-review) separately. Human-only obligations wait for your review.
 4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The Reviewer calls `submit_review` for semantic review or `submit_browser_evidence_review` for replacement evidence. Each invocation exposes only its own submission tool and allows two corrections. The reviewer can report incomplete inspection and limitations. The extension combines open findings, required checks and criterion results into a work queue.
 
 ### 3.1 Process repair queue
@@ -236,15 +237,39 @@ For the first three checks, supply a nonempty `paths` array of literal repositor
 
 A targeted recheck of `scope` also runs semantic review. The Reviewer records one assessment keyed by the exact criterion ID. Missing, ambiguous or pending assessments leave the scope inconclusive. Explicit path checks remain independent of that judgment.
 
+### Source review
+
+Use a separate obligation for each relationship that must hold in the implementation. A nearby mention of scene width can coexist with a hardcoded ball position. Ask the reviewer to follow the data to its use.
+
+```json
+{"id":"task-2:AC4:O1","criterionId":"task-2:AC4","method":"source_review","expected":"Both initial positions derive from active scene dimensions.","question":"Trace the Scale Manager dimensions to the initial paddle and ball positions through any helpers.","pathHints":["src/GameScene.js"]}
+```
+
+Hints can name future files. The Reviewer inspects actual files and unchanged helpers beyond those paths. Use a separate browser obligation for visible behavior and Node for deterministic facts. Reuse configured build, lint and test checks.
+
+After prerequisites pass, one read-only Reviewer invocation handles all selected source questions without previous conclusions. It calls `submit_source_review` with exactly one result per obligation. Passes trace the relationship and failures identify a contradiction. Both cite file paths and inclusive line ranges. The runtime validates paths, symlink targets and line bounds and binds content digests to the candidate revision in one immutable artifact. The reviewer judges the reasoning. Inconclusive results explain the missing evidence. Invalid or interrupted submissions and provider failures use the infrastructure retry and evidence-gap paths. Contradictions enter criterion repair. Targeted checks and the final pass inspect the relevant sources again. Semantic review considers this evidence and reports independent defects.
+
 ### Acceptance commands
 
-All agents can use `validate_shell_command` to parse a single `command` or up to 64 `commands` with unique IDs. For example, `{"commands":[{"id":"AC1:O1","command":"npm run build"}]}` returns a result for that ID. The tool spends no submission or repair attempts.
+For `static` supply one `execution`. For `automated` choose either one execution or browser steps. Use `validate_verification_checks` with up to 64 unique `{id, execution}` entries in `checks`. The tool and submission validator compile Node bodies or parse shell syntax without execution. Only submissions count against the submission allowance.
+
+```json
+{"id":"task-1:AC2:O1","criterionId":"task-1:AC2","method":"static","expected":"Installed Phaser is exactly 4.3.0.","execution":{"kind":"node","source":"const pkg = JSON.parse(fs.readFileSync('node_modules/phaser/package.json','utf8')); return {passed:pkg.version === '4.3.0', observation:'Installed Phaser '+pkg.version}"}}
+```
+
+Node receives an async function body on stdin in a separate sandbox process. Its working directory is the repository root. The parameters are `fs` from `node:fs` and `path` from `node:path`. Use `await` and dynamic `import()` for built-ins. Static imports and `require` are unavailable. Return exactly a boolean `passed` and nonblank string `observation` in one object. Throw if measurement fails. To reproduce, pipe the saved source to the runner command listed in the artifact from the repository root.
+
+Inside the sandbox, descriptor 3 carries the result through the wrapper's stdout. Both ordinary log streams go to stderr. The parent caps the result at `maxOutputBytes` and requires a single valid result and successful process exit. This isolates logs but cannot make arbitrary JavaScript trustworthy. Exceptions, early exits, timeouts and malformed or oversized results cannot establish an application failure or a pass.
+
+Use `{"kind":"shell","command":"…","commandProtocol":"verdict-v1"}` for pipelines and other shell features.
+
+Agents with shell validation enabled can use `validate_shell_command` to parse a single `command` or up to 64 `commands` with unique IDs. For example, `{"commands":[{"id":"AC1:O1","command":"npm run build"}]}` returns a result for that ID. The tool spends no submission or repair attempts.
 
 The extension runs `/bin/sh -n` on every submitted acceptance command and correction, even when the agent skips the tool. A syntax error identifies the command field and counts as a rejected submission. The parser reads the command without running it. It cannot confirm executable availability, assertion behavior or the syntax of embedded programs.
 
 The planner writes each obligation’s `expected` as a plain-language observable result independent of the command. During submission, the extension compiles simple, literal, quoted `node -e` and `node --eval` scripts without executing them. It returns regex syntax errors for correction in the same session. Dynamic patterns, other languages and valid expressions that match unintended text still need runtime verification.
 
-Generated acceptance commands require `commandProtocol` set to `verdict-v1`. After evaluating the assertion, the command writes exactly one JSON object with two fields to stdout. The observation must describe what it measured.
+Generated shell checks require `commandProtocol` set to `verdict-v1`. After evaluating the assertion, the command writes exactly one JSON object with two fields to stdout. The observation must describe what it measured.
 
 | Result | Exit code | Example stdout |
 | --- | --- | --- |
@@ -253,7 +278,7 @@ Generated acceptance commands require `commandProtocol` set to `verdict-v1`. Aft
 
 Diagnostics go to stderr. Execution errors produce no verdict. Missing, truncated, malformed or contradictory output leaves the assertion inconclusive. The command artifact retains the exit code and bounded, redacted output. Required check suites and browser probes use separate rules.
 
-Execution errors and disputed failures share the same limit. The Verification Planner gets **one correction per obligation for the same criterion and plan versions** within the task deadline. The extension records the attempt before invoking the planner, preserves the original plan and blocks repository writes during the corrected check. Only the command may change. The expectation stays fixed.
+Execution errors and disputed failures share the same limit. The Verification Planner gets **one correction per obligation for the same criterion and plan versions** within the task deadline. The extension records the attempt before invoking the planner, preserves the original plan and blocks repository writes during the corrected check. Only the Node source or shell command may change. The execution kind, IDs, method, protocol and expectation stay fixed.
 
 Later passes reuse a working correction. A reliable failure enters the repair queue. If correction fails or the replacement becomes inconclusive, the evidence gap remains for human review across retries and resume. Correction uses no implementation repair attempts.
 
@@ -359,13 +384,13 @@ Targeted results after code changes stay provisional until a full task pass. On 
 
 ### Compatibility
 
-The extension rejects incompatible state explicitly and performs no automatic migration.
+Finish active format 4 runs with the prior extension before upgrading. Once a run has completed or failed, you can start a new epic without opening or converting the previous run’s ledger. Format 4 stores top-level shell strings and corrections. Format 5 requires typed executions. Loading an incompatible run stops before agents or state writes and reports the ledger path, detected version and required version. Keep the original run intact and resume it with its matching extension. There is no automatic migration. Machine snapshots retain readiness and artifact paths and do not embed the verification plans.
 
 | Data | Requirement |
 | --- | --- |
 | [Epic state](../pi/extensions/epic/persistence-version.ts) | Schema 14 and machine version 15 |
-| [Task verification ledger](../pi/extensions/epic/verification-store.ts) | Format 4 |
-| [Saved acceptance commands](../pi/extensions/epic/verification-command-verdict.ts) | Every command must declare `commandProtocol: "verdict-v1"`, even in a format 4 ledger. Saved Git change commands rejected by the validator require a new verification plan using `project_changes`. The extension does not migrate them. |
+| [Task verification ledger](../pi/extensions/epic/verification-store.ts) | Format 5 |
+| [Saved acceptance checks](../pi/extensions/epic/verification-contract.ts) | Node source or a shell command with `verdict-v1` under `execution`. Use `project_changes` for Git change lists. |
 | Later tasks | The preceding cumulative handoff must exist |
 | Repair settings | Use `maxRepairsPerItem`. The extension rejects `maxTaskRepairs`, `maxFastRepairs`, `maxFullRepairs` and `maxSemanticRepairs`. |
 

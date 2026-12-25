@@ -18,6 +18,12 @@ test('acceptance assertions allow script references and arbitrary build output',
       scripts: { dev: 'vite', build: 'vite build', preview: 'vite preview' },
     })
   )
+  await fs.mkdir(path.join(root, '.git'))
+  await fs.mkdir(path.join(root, '.pi', 'epics'), { recursive: true })
+  // Bubblewrap can create empty mount points for missing protected files.
+  const protectedPaths = ['.git/config', '.pi/epics/state.json', '.env']
+  for (const name of protectedPaths)
+    await fs.writeFile(path.join(root, name), 'original')
   const operation: VerificationOperation = {
     signal: new AbortController().signal,
     remainingMs: () => 5000,
@@ -31,8 +37,11 @@ test('acceptance assertions allow script references and arbitrary build output',
     criterionId: 'AC1',
     expected: 'All project scripts exist',
     method: 'static' as const,
-    commandProtocol: 'verdict-v1' as const,
-    command,
+    execution: {
+      kind: 'shell' as const,
+      commandProtocol: 'verdict-v1' as const,
+      command,
+    },
   }
   const result = await verifyCommand(
     obligation,
@@ -52,9 +61,12 @@ test('acceptance assertions allow script references and arbitrary build output',
   const build = await verifyCommand(
     {
       ...obligation,
-      command:
-        "mkdir -p arbitrary/build-output && node -e \"const cp=require('child_process');cp.execFileSync('git',['--version']);require('fs').writeFileSync('arbitrary/build-output/result.txt','built')\"" +
-        pass,
+      execution: {
+        ...obligation.execution,
+        command:
+          "mkdir -p arbitrary/build-output && node -e \"const cp=require('child_process');cp.execFileSync('git',['--version']);require('fs').writeFileSync('arbitrary/build-output/result.txt','built')\"" +
+          pass,
+      },
     },
     root,
     root,
@@ -74,7 +86,7 @@ test('acceptance assertions allow script references and arbitrary build output',
   )
   await assert.rejects(
     verifyCommand(
-      { ...obligation, command: '   ' },
+      { ...obligation, execution: { ...obligation.execution, command: '   ' } },
       root,
       root,
       'attempt',
@@ -86,16 +98,17 @@ test('acceptance assertions allow script references and arbitrary build output',
     /non-empty string/
   )
 
-  await fs.mkdir(path.join(root, '.git'))
-  await fs.mkdir(path.join(root, '.pi', 'epics'), { recursive: true })
-  for (const protectedPath of ['.git/config', '.pi/epics/state.json', '.env']) {
+  for (const protectedPath of protectedPaths) {
     const denied = await verifyCommand(
       {
         ...obligation,
-        command: quoteProcessInvocation(process.execPath, [
-          '-e',
-          `require('fs').writeFileSync(${JSON.stringify(protectedPath)}, 'forbidden')`,
-        ]),
+        execution: {
+          ...obligation.execution,
+          command: quoteProcessInvocation(process.execPath, [
+            '-e',
+            `require('fs').writeFileSync(${JSON.stringify(protectedPath)}, 'forbidden')`,
+          ]),
+        },
       },
       root,
       root,
@@ -106,7 +119,10 @@ test('acceptance assertions allow script references and arbitrary build output',
       'planned'
     )
     assert.equal(denied.outcome, 'inconclusive', protectedPath)
-    await assert.rejects(fs.access(path.join(root, protectedPath)))
+    assert.equal(
+      await fs.readFile(path.join(root, protectedPath), 'utf8'),
+      'original'
+    )
   }
 
   // Use a sibling outside temporary directories, which are intentionally writable.
@@ -119,10 +135,13 @@ test('acceptance assertions allow script references and arbitrary build output',
   const deletion = await verifyCommand(
     {
       ...obligation,
-      command: quoteProcessInvocation(process.execPath, [
-        '-e',
-        `require('fs').unlinkSync(${JSON.stringify(sentinel)})`,
-      ]),
+      execution: {
+        ...obligation.execution,
+        command: quoteProcessInvocation(process.execPath, [
+          '-e',
+          `require('fs').unlinkSync(${JSON.stringify(sentinel)})`,
+        ]),
+      },
     },
     root,
     root,
@@ -140,7 +159,13 @@ test('acceptance assertions allow script references and arbitrary build output',
   })
   await assert.rejects(
     verifyCommand(
-      { ...obligation, command: 'touch must-not-execute' },
+      {
+        ...obligation,
+        execution: {
+          ...obligation.execution,
+          command: 'touch must-not-execute',
+        },
+      },
       root,
       root,
       'attempt',
@@ -181,4 +206,50 @@ test('only complete explicit verdicts with matching exit codes establish accepta
     assert.equal(commandVerdict(code, output, false).outcome, 'inconclusive')
   }
   assert.equal(commandVerdict(0, pass, true).outcome, 'inconclusive')
+})
+
+test('Node result pipe isolates logs and rejects incomplete checks', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'verification-node-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const run = (source: string, ms = 5000) =>
+    verifyCommand(
+      {
+        id: 'html',
+        criterionId: 'page',
+        method: 'static',
+        expected: 'Mount exists',
+        execution: { kind: 'node', source },
+      },
+      root,
+      root,
+      'candidate',
+      1,
+      { signal: new AbortController().signal, remainingMs: () => ms },
+      1024,
+      'corrected'
+    )
+  await fs.writeFile(path.join(root, 'index.html'), '<div id="mount">')
+  const body =
+    'const html=await fs.promises.readFile(path.join(process.cwd(), "index.html"),"utf8"); console.log("noise".repeat(500)); console.error(html); return {passed:/id=[\'"]mount[\'"]/.test(html), observation:`Found ${html}`}'
+  const pass = await run(body)
+  const saved = JSON.parse(await fs.readFile(pass.artifacts[0], 'utf8'))
+  assert.deepEqual(saved.execution, { kind: 'node', source: body })
+  assert.equal(pass.outcome, 'pass', pass.actual)
+  assert.match(pass.actual, /Found <div/)
+  assert.equal((await run(body.replace('mount', 'other'))).outcome, 'fail')
+  const ok = 'return {passed:true,observation:"ok"}'
+  for (const source of [
+    'throw Error("oops")',
+    'process.exit(0)',
+    'return true',
+    'return {passed:1,observation:"x"}',
+    'return {passed:true,observation:" "}',
+    'return {passed:true,observation:"x".repeat(5000)}',
+    'process.exitCode=2;' + ok,
+    'fs.writeSync(3,"{}");' + ok,
+    'fs.writeFileSync("forbidden","x");' + ok,
+  ])
+    assert.equal((await run(source)).outcome, 'inconclusive', source)
+  await assert.rejects(fs.access(path.join(root, 'forbidden')))
+  await assert.rejects(run('while(true){}', 250), /remaining time/)
 })

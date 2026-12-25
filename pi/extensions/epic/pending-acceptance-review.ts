@@ -2,7 +2,7 @@ import { arr, compile, int, obj } from '@earendil-works/pi-schema'
 import { acceptanceReviewSchema } from './acceptance-review-submission.ts'
 import { text } from './submission-contract.ts'
 import { verificationPlanSchema } from './verification-contract.ts'
-import { validateVerificationPlan } from './verification-plan.ts'
+import { validateSubmittedPlan } from './verification-plan.ts'
 import type { TaskVerificationRecord } from './verification-types.ts'
 
 const pending = compile(
@@ -27,12 +27,13 @@ export function validatePendingReview(record: TaskVerificationRecord): void {
     revision,
     resolved,
   } = history
-  validateVerificationPlan(plan, record.criteria, record.criterionVersion)
-  if (
-    plan.version !== record.plans.length + 1 ||
-    review.approved ||
-    !review.findings.length
+  validateSubmittedPlan(
+    plan,
+    record.criteria,
+    record.criterionVersion,
+    record.plans.length + 1
   )
+  if (review.approved || !review.findings.length)
     throw new Error(
       'Expected a rejected candidate for the next acceptance plan.'
     )

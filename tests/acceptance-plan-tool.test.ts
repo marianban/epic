@@ -188,7 +188,8 @@ test('the next agent turn receives combined schema and semantic errors', async (
     ['obligations[1].criterionId', 'unknown_criterion'],
     ['obligations[1].steps[0].intervalMs', 'invalid_interval'],
     ['obligations[1].steps', 'missing_assertion'],
-    ['obligations[1].command', 'missing_execution'],
+    ['obligations[1].steps', 'unexpected_field'],
+    ['obligations[1].execution', 'missing_execution'],
     ['obligations[2].criterionId', 'unknown_criterion'],
     ['obligations[2].reason', 'invalid_string'],
     ['obligations', 'omitted_criterion'],
@@ -363,12 +364,39 @@ test('semantic validation preserves frozen criteria, coverage and execution requ
 function withCommand(command: string) {
   return {
     ...plan(),
-    obligations: [{
-      id: 'task:O1', criterionId: 'task:AC1', expected: 'The game is visible.',
-      method: 'static', commandProtocol: 'verdict-v1', command,
-    }],
+    obligations: [
+      {
+        id: 'task:O1',
+        criterionId: 'task:AC1',
+        expected: 'The game is visible.',
+        method: 'static',
+        execution: { kind: 'shell', commandProtocol: 'verdict-v1', command },
+      },
+    ],
   }
 }
+
+test('Node bodies compile without invocation in the tool and collector', async (t) => {
+  const node = (source: string) => ({
+    ...plan(),
+    obligations: [
+      {
+        id: 'task:O1',
+        criterionId: 'task:AC1',
+        expected: 'Mount exists',
+        method: 'static',
+        execution: { kind: 'node', source },
+      },
+    ],
+  })
+  const valid = node('await Promise.resolve()\nthrow Error("never run")')
+  const result = await runPi(t, [[node('return /[/')], [valid]], 2)
+  assert.equal(
+    result.output.acceptancePlan?.submissions[0].issues[0].path,
+    'obligations[0].execution.source'
+  )
+  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+})
 
 test('shell syntax errors reach the planner and parent before review', async t => {
   const invalid = withCommand(`node -e 'const mount = /id=["'"']game-container["'"']/.test(h);'`)
@@ -378,7 +406,7 @@ test('shell syntax errors reach the planner and parent before review', async t =
   assert.match(result.errors[0], /invalid_shell_syntax/)
   assert.ok(result.output.acceptancePlan)
   const [issue] = result.output.acceptancePlan.submissions[0].issues
-  assert.equal(issue.path, 'obligations[0].command')
+  assert.equal(issue.path, 'obligations[0].execution.command')
   assert.equal(issue.code, 'invalid_shell_syntax')
   assert.deepEqual(result.output.acceptancePlan?.plan, valid)
 })

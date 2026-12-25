@@ -152,7 +152,8 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
           if (path.extname(attachment) === '.webm')
             links.push(artifactLink('Watch recording (WebM)', attachment))
         }
-        return `  - ${e.obligationId}: ${e.outcome}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`
+        const check = e.executionKind ? ' (' + e.executionKind + ')' : ''
+        return `  - ${e.obligationId}: ${e.outcome}${check}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`
       }),
       ...c.evidence.flatMap((e) => e.suspectedFailure ? [
         `  - Suspected failure: ${e.suspectedFailure.contradiction}`,
@@ -210,6 +211,12 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
         `- ${i.kind} ${i.id}: ${i.completed ? 'completed' : 'interrupted or failed'}; ${i.reason}`
     ),
     '',
+    ...report.history.flatMap((c) =>
+      (c.commandCorrections ?? []).map(
+        (entry) =>
+          `- Check correction for ${entry.obligationId} in cycle ${c.attempt} — ${entry.execution ? entry.execution.kind + ' replacement saved' : 'allowance spent without a reliable replacement'}. ${entry.diagnostic}`
+      )
+    ),
     '## Attempts and artifacts',
     '',
     ...report.history.map(

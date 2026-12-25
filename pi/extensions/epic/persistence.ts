@@ -1,3 +1,4 @@
+import { checkRunLedgers } from './ledger-version.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -96,12 +97,16 @@ export async function loadActiveEpic(
     await fs.readFile(path.join(root, '.pi', 'epics', 'active.json'), 'utf8')
   ) as { epicId?: string }
   if (!active.epicId) throw new Error('Active epic pointer is missing epicId.')
-  return loadState(root, active.epicId)
+  return loadCheckedState(root, active.epicId)
 }
 
-export async function loadOptionalActiveEpic(
-  root: string
-): Promise<PersistedEpicEnvelope | undefined> {
+async function loadCheckedState(root: string, epicId: string) {
+  const envelope = await loadState(root, epicId)
+  await checkRunLedgers(path.join(runDirectory(root, epicId), 'artifacts'))
+  return envelope
+}
+
+async function optionalActiveId(root: string): Promise<string | undefined> {
   let activeRaw: string
   try {
     activeRaw = await fs.readFile(
@@ -115,7 +120,27 @@ export async function loadOptionalActiveEpic(
 
   const active = JSON.parse(activeRaw) as { epicId?: string }
   if (!active.epicId) throw new Error('Active epic pointer is missing epicId.')
-  return loadState(root, active.epicId)
+  return active.epicId
+}
+
+export async function loadOptionalActiveEpic(
+  root: string
+): Promise<PersistedEpicEnvelope | undefined> {
+  const id = await optionalActiveId(root)
+  return id === undefined ? undefined : loadCheckedState(root, id)
+}
+
+export async function ensureNoActiveEpic(root: string): Promise<void> {
+  const id = await optionalActiveId(root)
+  if (id === undefined) return
+  const envelope = await loadState(root, id)
+  const boundary = projectActorSystemSnapshot(
+    envelope.snapshot as { value: unknown; children?: Record<string, unknown> }
+  )
+  // Starting a new run never consumes a terminal run's verification evidence.
+  if (boundary.wait === 'terminal') return
+  await checkRunLedgers(path.join(runDirectory(root, id), 'artifacts'))
+  throw new Error(`Epic ${id} is already active at stage ${boundary.stage}.`)
 }
 
 export async function loadEpicEvents(
