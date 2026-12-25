@@ -1128,7 +1128,21 @@ test('real browser: verifier corrects a CSS probe without spending an implementa
     })
     assert.equal(response.status, 200, await response.text())
   }
-  await runTaskVerification(state, new AbortController().signal, f.dependencies)
+  const interrupted = new AbortController()
+  const paused = await runTaskVerification(state, interrupted.signal, {
+    ...f.dependencies,
+    review: async () => {
+      interrupted.abort(new Error('Deadline interrupted review'))
+      throw interrupted.signal.reason
+    },
+  })
+  const before = await f.store.read()
+  assert.equal(before.report?.cycle?.activity?.semantic_review, 'interrupted')
+  await runTaskVerification(paused, new AbortController().signal, f.dependencies)
+  const after = await f.store.read()
+  assert.equal(after.report?.cycle?.activity?.observations, 'reused')
+  assert.equal(after.report?.cycle?.activity?.semantic_review, 'fresh')
+  assert.equal(after.report?.cycle?.identity, before.report?.cycle?.identity)
   assert.deepEqual(attempts.map(p => p.observations[0]?.passed), [false, undefined, true])
   assert.equal(attempts[1]?.observations[0]?.value, '0px')
   for (const probe of attempts) {
@@ -2273,7 +2287,8 @@ for (const persistent of [false, true]) {
   test(`observed paddle failure ${persistent ? 'exhausts repair allowance' : 'is repaired and fully verified'} despite a passing static review`, async t => {
     const f = await fixture(t, 1)
     const reproduction = JSON.stringify([{ action: 'hold', keys: ['ArrowLeft'], durationMs: 300 }])
-    const artifact = '/run/artifacts/paddle-before-after.png'
+    const artifact = path.join(path.dirname(f.store.file), 'paddle-before-after.png')
+    await fs.writeFile(artifact, 'fixture')
     const review = f.dependencies.review
     f.dependencies.review = async (state, cycle, operation, context) => {
       const result = await review(state, cycle, operation, context)
@@ -3382,7 +3397,7 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
       const resumed = await f.store.read()
       assert.equal(corrections, 1)
       assert.equal(resumed.cycles.length, 2)
-      assert.equal(resumed.cycles[1].artifacts.some(a => a.endsWith('-command.json')), false)
+      assert.equal(resumed.cycles[1].artifacts.some(a => a.endsWith('-command.json')), true)
       assert.equal(resumed.report?.readiness, 'needs_manual_confirmation')
     }
   })
@@ -3793,4 +3808,192 @@ test('interrupted source review cannot submit late evidence or trigger repair', 
   assert.equal(record.cycles[0].completed, false)
   assert.equal(record.cycles[0].evidence[0].gap, 'not_attempted')
   assert.equal(record.invocations.length, 0)
+})
+
+for (const contents of ['installed', 'malformed']) {
+  test('exhausted correction reruns the missing record assertion for ' + contents, async t => {
+    const f = await fixture(t, 0)
+    const obligation = f.plan.obligations[0]
+    obligation.expected = 'The installation record contains installed'
+    obligation.execution = { kind: 'node', source: "const text=fs.readFileSync('record.txt','utf8');return {passed:text==='installed',observation:text}" }
+    await f.store.write(f.record)
+    let corrections = 0
+    f.dependencies.correctCommand = async () => {
+      corrections++
+      return {
+        role: 'verification-planner', output: '', stderr: '', stdoutLogPath: 'test', exitCode: 0,
+        acceptancePlan: {
+          plan: { ...f.plan, obligations: [{ ...obligation, execution: {kind:'node', source:"const text=fs.readFileSync('./record.txt','utf8');return {passed:text==='installed',observation:'Record '+text}" } }] },
+          submissions: [{ callId: '1', accepted: true, issues: [] }], exhausted: false,
+        },
+      }
+    }
+    const review = f.dependencies.review
+    f.dependencies.review = async (...args) => {
+      const result = await review(...args)
+      result.result.acceptanceCriteria.push({criterion: obligation.criterionId, status:'met', evidence:'Reviewer accepted installation'})
+      return result
+    }
+    const paused = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+    const first = (await f.store.read()).report
+    assert.match(first?.criteria[0].evidence[0].actual ?? '', /ENOENT/)
+    assert.equal(first?.criteria[0].evidence[0].failure, 'verification')
+    assert.match(first?.disagreements?.[0] ?? '', /good inconclusive/)
+    await fs.writeFile(path.join(f.root, 'record.txt'), contents)
+    await runTaskVerification(paused, new AbortController().signal, f.dependencies)
+    const next = await f.store.read()
+    const result = next.report?.criteria[0].evidence[0]
+    assert.ok(result)
+    assert.equal(corrections, 1)
+    assert.equal(result.outcome, contents === 'installed' ? 'pass' : 'fail')
+    assert.equal(result.actual, 'Record ' + contents)
+    assert.notEqual(result.artifacts[0], first?.criteria[0].evidence[0].artifacts[0])
+    assert.equal(JSON.parse(await fs.readFile(result.artifacts[0], 'utf8')).actual, result.actual)
+    assert.equal(next.report?.readiness, contents === 'installed' ? 'verified' : 'issues_remaining')
+    assert.equal(next.report?.disagreements?.length, contents === 'installed' ? 0 : 1)
+    if (contents === 'malformed') assert.equal(next.schedule.deferred[0].action, 'repair')
+  })
+}
+
+for (const change of ['none', 'candidate', 'artifact', 'environment', 'plan']) {
+  test('interrupted review validates checkpoint with change to ' + change, async t => {
+    const f = await fixture(t, 0)
+    const controller = new AbortController()
+    const paused = await runTaskVerification(f.state, controller.signal, {
+      ...f.dependencies,
+      review: async () => {
+        controller.abort(new Error('Interrupted review'))
+        throw controller.signal.reason
+      },
+    })
+    const record = await f.store.read()
+    const artifact = record.cycles[0].evidence[0].artifacts[0]
+    if (change === 'candidate') await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+    if (change === 'artifact') await fs.appendFile(artifact, ' ')
+    if (change === 'environment') f.dependencies.maxOutputBytes++
+    if (change === 'plan') {
+      assert.ok(record.plan)
+      record.plan.obligations[0].expected = 'Revised expectation'
+      await f.store.write(record)
+    }
+    await runTaskVerification(paused, new AbortController().signal, f.dependencies)
+    const resumed = await f.store.read()
+    assert.equal(resumed.report?.readiness, change === 'candidate' ? 'issues_remaining' : 'verified')
+    assert.equal(resumed.report?.cycle?.activity?.fast, change === 'none' ? 'reused' : 'fresh')
+    assert.equal(resumed.report?.cycle?.activity?.aggregation, 'fresh')
+    assert.equal(resumed.report?.criteria[0].evidence[0].artifacts[0] === artifact, change === 'none')
+    assert.equal(f.calls.filter(call => call === 'fast').length, change === 'none' ? 1 : 2)
+  })
+}
+
+test('required file absence requests repair while access errors stay blocked', async t => {
+  const f = await fixture(t, 1)
+  const obligation = f.plan.obligations[0]
+  obligation.execution = {kind:'node',source:`try { const data=fs.readFileSync('record.txt','utf8'); return {passed:data==='ok',observation:data} }
+    catch(e){if(e.code!=='ENOENT')throw e; return {passed:false,observation:'Missing record.txt'}}`}
+  await f.store.write(f.record)
+  f.dependencies.repair = async (state, feedback) => {
+    assert.match(feedback, /Missing record.txt/)
+    await fs.writeFile(path.join(f.root,'record.txt'),'ok')
+    return state
+  }
+  await runTaskVerification(f.state,new AbortController().signal,f.dependencies)
+  const record = await f.store.read()
+  assert.equal(record.cycles[0].evidence[0].failure,'deliverable')
+  assert.equal(record.report?.readiness,'verified')
+  assert.equal(record.report?.usage.repairs,1)
+  assert.ok(record.plan)
+  record.plan.version++
+  record.plan.obligations[0].execution = {kind:'node', source:"throw Object.assign(new Error('Access denied'), {code:'EACCES'})"}
+  await f.store.write(record)
+  await runTaskVerification(f.state,new AbortController().signal,f.dependencies)
+  const blocked = await f.store.read()
+  assert.equal(blocked.report?.criteria[0].evidence[0].failure,'infrastructure')
+  assert.ok(blocked.cycles.every(c => !c.commandCorrections))
+  assert.equal(blocked.report?.usage.repairs,1)
+})
+
+test('interruption spends the correction once and permits a fresh original measurement', async t => {
+  const f = await fixture(t)
+  const controller = new AbortController()
+  await fs.unlink(path.join(f.root, 'candidate.txt'))
+  let corrections = 0
+  f.dependencies.correctCommand = async () => {
+    corrections++
+    controller.abort(new Error('Interrupted planner'))
+    throw controller.signal.reason
+  }
+  const paused = await runTaskVerification(f.state, controller.signal, f.dependencies)
+  const first = await f.store.read()
+  assert.equal(first.cycles[0].commandCorrections?.length, 1)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'good')
+  await runTaskVerification(paused, new AbortController().signal, f.dependencies)
+  const resumed = await f.store.read()
+  assert.equal(corrections, 1)
+  assert.equal(resumed.report?.readiness, 'verified')
+  assert.equal(resumed.report?.criteria[0].evidence[0].artifacts.length, 1)
+})
+
+test('browser crash replaces the disconnected scope using the infrastructure allowance', async t => {
+  const f = await fixture(t)
+  const port = await availablePort()
+  await fs.writeFile(path.join(f.root, 'counter.html'), '<main>Ready</main>')
+  const state = { ...f.state, devServer: {
+    command: process.execPath,
+    args: [path.resolve('tests/fixtures/acceptance-server.mjs'), String(port)],
+    url: 'http://127.0.0.1:' + port + '/', readySelector: 'main',
+  } }
+  assert.ok(state.tasks)
+  state.tasks[0].requiredChecks.push('browser-smoke')
+  let opens = 0
+  const open = BrowserExecution.open
+  t.mock.method(BrowserExecution, 'open', async (input: Parameters<typeof open>[0]) => {
+    const scope = await open(input)
+    if (++opens === 1) await scope.browser.close()
+    return scope
+  })
+  await runTaskVerification(state, new AbortController().signal, f.dependencies)
+  const record = await f.store.read()
+  assert.equal(opens, 2)
+  assert.equal(record.report?.readiness, 'verified')
+  assert.equal(record.report?.usage.infrastructure, 1)
+  assert.equal(record.report?.usage.repairs, 0)
+  assert.match(record.invocations[0].reason, /closed/i)
+})
+
+test('review completed at the deadline resumes at aggregation', async t => {
+  const f = await fixture(t)
+  const controller = new AbortController()
+  const review = f.dependencies.review
+  const paused = await runTaskVerification(f.state, controller.signal, {
+    ...f.dependencies,
+    review: async (...args) => {
+      const result = await review(...args)
+      controller.abort(new Error('Deadline after review'))
+      return result
+    },
+  })
+  assert.equal((await f.store.read()).report?.cycle?.activity?.aggregation, 'interrupted')
+  await runTaskVerification(paused, new AbortController().signal, f.dependencies)
+  const record = await f.store.read()
+  assert.deepEqual(f.calls, ['fast', 'full', 'review'])
+  assert.equal(record.report?.cycle?.activity?.semantic_review, 'reused')
+  assert.equal(record.report?.cycle?.activity?.aggregation, 'fresh')
+  assert.equal(record.findingReviews.length, 1)
+  assert.equal(record.report?.readiness, 'verified')
+})
+
+test('changed candidate invalidates a completed pass awaiting queue processing', async t => {
+  const f = await fixture(t, 0)
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const record = await f.store.read()
+  record.schedule.phase = 'initial_full'
+  delete record.schedule.processedCycleId
+  await f.store.write(record)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const resumed = await f.store.read()
+  assert.match(resumed.cycles[0].invalidated ?? '', /changed/)
+  assert.equal(resumed.report?.readiness, 'issues_remaining')
+  assert.equal(resumed.report?.criteria[0].evidence[0].outcome, 'fail')
 })

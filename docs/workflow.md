@@ -157,6 +157,15 @@ The initial pass builds the [repair queue](#31-process-repair-queue). A failed p
 
 ```mermaid
 flowchart TD
+    Start{"Interrupted pass?"} -->|No| Fast
+    Start -->|Yes| Validate{"Candidate, environment, plan and evidence still valid?"}
+    Validate -->|No| Fast
+    Validate -->|Yes| Resume["Resume the first unfinished stage"]
+    Resume -->|Checks complete| Browser
+    Resume -->|Browser and scripted checks complete| Source
+    Resume -->|Evidence validated| Review
+    Resume -->|Review complete| Aggregate
+    Resume -->|Only fast checks complete| Full
     Fast{"Fast checks pass?"} -->|Yes| Full{"Full checks pass?"}
     Full -->|Yes| Browser{"Browser required?"}
     Browser -->|Yes| Ready{"Server and browser ready and smoke checks pass?"}
@@ -164,7 +173,8 @@ flowchart TD
     Ready -->|Yes| Evidence
     Evidence --> Source["Review selected source questions in one read-only invocation when due"]
     Source --> Review["Review implementation, change scope and raw evidence independently"]
-    Review --> Queue[["3.1 Process repair queue"]]
+    Review --> Aggregate["Aggregate independent verdicts and evidence"]
+    Aggregate --> Queue[["3.1 Process repair queue"]]
     Fast -->|No| Queue
     Full -->|No| Queue
     Ready -->|Application failure| Queue
@@ -203,7 +213,7 @@ flowchart TD
 - **Current failures** include observed contradictions even when the cause is uncertain. Failed prerequisites take priority. The Implementer investigates the application and the probe, identifies a concrete defect before editing code and supplies evidence for any infrastructure diagnosis.
 - **Suspected faulty commands** can be reported through `submit_implementation` during a criterion repair. Set `suspectedFaultyProbe` to an object with the failed command’s `obligationId` and nonempty `evidence` describing the faulty assertion, independent check and observed result. The tool offers only eligible IDs. If the command still fails on recheck, the Verification Planner receives the evidence and original expectation before another application repair is considered. The investigation counts as one repair. The report alone cannot pass the criterion.
 - **Earlier failures** need fresh evidence after another repair. The extension rechecks every obligation for that criterion before charging a repair. A pass removes the item. A fresh contradiction supplies new repair feedback.
-- **Missing or inconclusive evidence** gets one targeted check per round when eligible. Persistent gaps go to human review. An exhausted [command correction](#acceptance-commands) cannot trigger another retry. New browser conclusions require independent evidence review.
+- **Missing or inconclusive evidence** gets one targeted check per round when eligible. Persistent gaps go to human review. An exhausted [command correction](#acceptance-commands) cannot trigger another planner invocation. Later verification passes can still measure the result. New browser conclusions require independent evidence review.
 - **Review findings** keep stable IDs. Reviewers can update, resolve or merge duplicates and leave unrelated findings unassessed. A focused review must assess its target. Only distinct open defects get repair items. Invalid reviews pause verification and preserve open findings.
 
 Each repair makes a **full task pass** mandatory. Once eligible work runs out, that pass repeats required checks, automated acceptance steps and independent review. It skips individual acceptance steps marked **Pass** in failure review on the same task revision and plan. The report credits those steps as human passes. Other steps under the same criterion still run. A new repair, plan change or explicit revalidation requires fresh evidence. Completing it clears the requirement. A regression can trigger another repair and full pass. The final pass does not start another round of evidence-only retries. A task with no repairs can go straight from initial verification to results review.
@@ -219,6 +229,8 @@ Each repair makes a **full task pass** mandatory. Once eligible work runs out, t
 Each repair invocation uses one attempt. Verification alone costs no repair attempts. All obligations for a criterion share its allowance. Usage survives regressions, full passes and resume. Grouped human repair requests have their own tracked item.
 
 Exhausted items remain unresolved while other eligible work continues. An exhausted required check also defers any verification-only criteria it blocks. A full pass or explicit resume can recheck them once prerequisites permit. A deadline, cancellation or infrastructure problem can send an incomplete report to human review.
+
+The extension checkpoints passed check suites, smoke, scripted checks, browser observations, validated evidence, independent reviews and aggregation. Continue validates the task, plan, candidate files, runtime settings and artifact digests before reusing completed stages of the interrupted pass. Changed inputs or missing evidence start a fresh pass. A browser crash uses the shared infrastructure allowance to reopen the scope. The ledger retains diagnostics and charged attempts. Reports show fresh, reused, skipped and interrupted stages and explain differences between reviewer assessments and measured criterion results. A positive review alone cannot satisfy a missing obligation.
 
 ### Project changes
 
@@ -280,7 +292,9 @@ Diagnostics go to stderr. Execution errors produce no verdict. Missing, truncate
 
 Execution errors and disputed failures share the same limit. The Verification Planner gets **one correction per obligation for the same criterion and plan versions** within the task deadline. The extension records the attempt before invoking the planner, preserves the original plan and blocks repository writes during the corrected check. Only the Node source or shell command may change. The execution kind, IDs, method, protocol and expectation stay fixed.
 
-Later passes reuse a working correction. A reliable failure enters the repair queue. If correction fails or the replacement becomes inconclusive, the evidence gap remains for human review across retries and resume. Correction uses no implementation repair attempts.
+The extension saves a validated replacement before execution. Later passes execute it again. If no replacement is available or it cannot produce a verdict, the original approved check can run again unless disputed. A disputed check without a usable replacement remains an explicit verification defect. The report retains earlier diagnostics separately. Correction uses no implementation repair attempts.
+
+Generated checks report missing required files and malformed deliverables as failed assertions for the Implementer. Unexpected access errors remain measurement failures. The planner uses structured command evidence when it establishes the command, working directory and result, and requires a separate record file when the task or repository calls for one. Ambiguous requirements need a decision if approved context cannot resolve them. The verifier applies declared readiness conditions before measuring. The reviewer reconciles conflicting observations against the approved requirement.
 
 ### Browser evidence
 

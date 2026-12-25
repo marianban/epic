@@ -6,6 +6,21 @@ import type {
 } from './verification-contract.ts'
 import { browserActionContracts } from './verification-contract.ts'
 
+function requiredJsonExample(file: string, assertion: string) {
+  return `let raw, data
+try { raw = fs.readFileSync('${file}', 'utf8') }
+catch (error) {
+  if (error.code !== 'ENOENT') throw error
+  return {passed:false, observation:'Missing ${file}'}
+}
+try { data = JSON.parse(raw) }
+catch (error) {
+  if (!(error instanceof SyntaxError)) throw error
+  return {passed:false, observation:'Malformed ${file}'}
+}
+${assertion}`
+}
+
 export function scenarioPlanningPrompt(
   criteria: ApprovedCriterion[],
   criterionVersion: number,
@@ -53,7 +68,10 @@ export function scenarioPlanningPrompt(
       method: 'automated',
       execution: {
         kind: 'node',
-        source: `const n = JSON.parse(fs.readFileSync('counter.json','utf8')).initialCount; return { passed:n===0, observation:'Initial count '+n }`,
+        source: requiredJsonExample(
+          'counter.json',
+          "return {passed:data?.initialCount===0, observation:'Initial count '+data?.initialCount}"
+        ),
       },
     },
     {
@@ -69,7 +87,10 @@ export function scenarioPlanningPrompt(
       method: 'static',
       execution: {
         kind: 'node',
-        source: `const s=JSON.parse(fs.readFileSync('package.json','utf8')).scripts?.build; return {passed:!!s,observation:'Build script '+s}`,
+        source: requiredJsonExample(
+          'package.json',
+          "const build=data?.scripts?.build; return {passed:!!build, observation:'Build script '+build}"
+        ),
       },
     },
     {

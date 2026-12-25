@@ -117,38 +117,42 @@ export async function verifyPlannedCommand(
       mode
     )
   const prior = priorCorrection(record, plan, obligation.id)
-  if (prior && !prior.execution) {
-    return {
-      obligationId: obligation.id,
-      criterionId: obligation.criterionId,
-      expected: obligation.expected,
-      method: obligation.method,
-      executionKind: obligation.execution?.kind,
-      identity: cycle.identity,
-      attempt: cycle.attempt,
-      artifacts: [],
-      outcome: 'inconclusive',
-      gap: 'inconclusive',
-      actual: prior.diagnostic,
-      correctionExhausted: true,
-    }
-  }
   if (prior) {
-    const result = await run(
-      { ...obligation, execution: prior.execution },
-      'corrected'
-    )
-    if (result.outcome === 'inconclusive') {
-      cycle.commandCorrections ??= []
-      cycle.commandCorrections.push({
+    if (prior.disputed && !prior.execution)
+      return {
         obligationId: obligation.id,
-        diagnostic: result.actual,
-      })
-      result.correctionExhausted = true
+        criterionId: obligation.criterionId,
+        expected: obligation.expected,
+        method: obligation.method,
+        executionKind: obligation.execution?.kind,
+        identity: cycle.identity,
+        attempt: cycle.attempt,
+        artifacts: [],
+        outcome: 'inconclusive',
+        gap: 'inconclusive',
+        actual:
+          'Verification defect. Disputed assertion has no approved replacement. Execution skipped.',
+        correctionExhausted: true,
+      }
+    if (prior.execution) {
+      const replacement = await run(
+        { ...obligation, execution: prior.execution },
+        'corrected'
+      )
+      if (
+        replacement.outcome !== 'inconclusive' ||
+        replacement.gap === 'blocked'
+      )
+        return replacement
+      if (prior.disputed) return { ...replacement, correctionExhausted: true }
+      cycle.artifacts.push(...replacement.artifacts)
     }
+    const result = await run(obligation, 'planned')
+    if (result.outcome === 'inconclusive') result.correctionExhausted = true
     return result
   }
   const original = await run(obligation, 'planned')
+  if (original.gap === 'blocked') return original
   const report = record.invocations.find(
     (i) => i.id === cycle.repairInvocationId
   )?.implementation?.suspectedFaultyProbe
@@ -167,6 +171,7 @@ export async function verifyPlannedCommand(
   const correction: CommandCorrection = {
     obligationId: obligation.id,
     diagnostic,
+    ...(disputed ? { disputed: true as const } : {}),
   }
   cycle.commandCorrections ??= []
   cycle.commandCorrections.push(correction)
@@ -199,10 +204,11 @@ export async function verifyPlannedCommand(
       correctionExhausted: true,
     }
   }
+  correction.execution = execution
+  await store.write(record)
   operation.remainingMs()
   const result = await run({ ...obligation, execution }, 'corrected')
-  if (result.outcome !== 'inconclusive') correction.execution = execution
-  else {
+  if (result.outcome === 'inconclusive') {
     correction.diagnostic = result.actual
     result.correctionExhausted = true
   }

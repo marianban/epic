@@ -57,6 +57,9 @@ export async function verifyCommand(
         ' (source on stdin)'
       : redactSecrets(command),
   }
+  if (result.outcome === 'inconclusive' && node &&
+      /^\{"accessError":"(?:EACCES|EPERM)"\}$/.test(execution.stdout))
+    result.gap = 'blocked'
   if (result.outcome === 'inconclusive')
     result.actual += [execution.stderr, redactSecrets(execution.stdout)]
       .filter(Boolean)
@@ -71,6 +74,7 @@ export async function verifyCommand(
         execution: node
           ? { kind: check.kind, source: redactSecrets(check.source) }
           : { ...check, command: redactSecrets(check.command) },
+        cwd: root,
         exitCode: execution.code,
         stdout: redactSecrets(execution.stdout),
         stderr: execution.stderr,

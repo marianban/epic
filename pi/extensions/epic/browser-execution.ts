@@ -124,6 +124,7 @@ export class BrowserExecution {
         error instanceof Error ? error : new Error(String(error))
     })
   }
+  crashed = false
   private cleanupError?: Error
   async close(): Promise<void> {
     this.input.operation.signal.removeEventListener('abort', this.abort)
@@ -146,7 +147,7 @@ export class BrowserExecution {
     page.on('console', (m) => {
       if (m.type() === 'error') errors.push(`Console error: ${m.text()}`)
     })
-    page.on('crash', () => errors.push('Page crashed.'))
+    page.on('crash', () => { this.crashed = true })
     page.on('requestfailed', (r) => {
       if (new URL(r.url()).origin === origin)
         errors.push(`Failed request: ${r.url()} ${r.failure()?.errorText}`)

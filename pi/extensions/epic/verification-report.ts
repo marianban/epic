@@ -1,3 +1,4 @@
+import { reviewDisagreements } from './verification-outcomes.ts'
 import { evaluateCriteria } from './criterion-evaluation.ts'
 import { reportVerificationCycle } from './verification-report-cycle.ts'
 import { repairItemUsage } from './repair-allowance.ts'
@@ -22,11 +23,16 @@ export function constructReviewReport(
 ): HumanReviewReport {
   const cycle = reportVerificationCycle(record, identity)
   const criteria = evaluateCriteria(record, identity, cycle)
+  const disagreements = reviewDisagreements(cycle, criteria)
   const unresolved = criteria.flatMap((c) =>
     c.evidence.filter((e) => e.outcome !== 'pass').map((e) => e.obligationId)
   )
-  for (const criterion of criteria)
+  for (const criterion of criteria) {
     if (!criterion.evidence.length) unresolved.push(criterion.id)
+    if (criterion.status === 'met' && cycle?.review?.acceptanceCriteria.some(a =>
+      (a.criterion === criterion.id || a.criterion === criterion.text) && a.status !== 'met'))
+      unresolved.push('review:conflict:' + criterion.id)
+  }
   const task = cycle?.state.tasks?.[cycle.state.currentTaskIndex]
   const checks = [
     ...(cycle?.fast?.checks ?? []),
@@ -94,6 +100,7 @@ export function constructReviewReport(
     criterionVersion: record.criterionVersion,
     scenarioVersion: record.plan?.version,
     readiness,
+    disagreements,
     findings: structuredClone(record.findings),
     criteria,
     unresolved: [...new Set(unresolved)],
@@ -142,6 +149,15 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     `Cycle: ${report.cycle?.kind ?? 'not completed'}${report.cycle?.target ? `; target ${report.cycle.target.id}` : ''}`,
     `Report: ${report.id}`,
     '',
+    ...report.history.flatMap(c => {
+      const runs = [...(c.interruptions ?? []), { activity: c.activity, diagnostics: [] }]
+      return runs.filter(run => run.activity).map(run => {
+        const stages = Object.entries(run.activity ?? {}).map(([stage, status]) => stage + ' ' + status)
+        return ['- Cycle ' + c.attempt + ' — ' + stages.join(', '), ...run.diagnostics].join(' ')
+      })
+    }),
+    ...(report.disagreements ?? []).map(message => '- Evidence conflict — ' + message),
+    '',
     '## Acceptance criteria',
     '',
     ...report.criteria.flatMap((c) => [
@@ -153,7 +169,7 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
             links.push(artifactLink('Watch recording (WebM)', attachment))
         }
         const check = e.executionKind ? ' (' + e.executionKind + ')' : ''
-        return `  - ${e.obligationId}: ${e.outcome}${check}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`
+        return `  - ${e.obligationId}: ${e.outcome}${check}${e.failure ? ' (' + e.failure + ')' : ''}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`
       }),
       ...c.evidence.flatMap((e) => e.suspectedFailure ? [
         `  - Suspected failure: ${e.suspectedFailure.contradiction}`,

@@ -43,6 +43,7 @@ export interface AcceptanceEvidence {
   executionKind?: VerificationExecution['kind']
   reproduction?: string
   correctionExhausted?: boolean
+  failure?: 'deliverable' | 'application' | 'verification' | 'infrastructure' | 'interrupted'
   conclusion?: RecordedBrowserConclusion
 }
 export interface VerificationWorkItem {
@@ -72,11 +73,22 @@ export interface BrowserEvidenceReview {
   limitations: string[]
 }
 export interface CommandCorrection {
+  disputed?: true
   obligationId: string
   diagnostic: string
   execution?: VerificationExecution
 }
+export type VerificationStage = 'fast' | 'full' | 'smoke' | 'checks' | 'observations' | 'validation' | 'evidence_review' | 'semantic_review' | 'aggregation'
+export type StageActivity = Partial<Record<VerificationStage, 'fresh' | 'reused' | 'skipped' | 'interrupted'>>
 export interface VerificationCycle {
+  checkpoint?: {
+    inputs: string
+    digest: string
+    stages: VerificationStage[]
+    artifacts: Record<string,string>
+  }
+  activity?: StageActivity
+  interruptions?: { activity: StageActivity; diagnostics: string[] }[]
   kind: 'initial_full' | 'targeted' | 'final_full'
   target?: VerificationWorkItem
   repairInvocationId?: string
@@ -192,6 +204,7 @@ export interface HumanReviewReport {
   identity: string
   criterionVersion: number
   scenarioVersion?: number
+  disagreements?: string[]
   readiness: 'verified' | 'issues_remaining' | 'needs_manual_confirmation'
   findings: RegisteredFinding[]
   criteria: {

@@ -1,3 +1,4 @@
+import { resumeCycle, validCheckpoint, verificationInputs } from './verification-checkpoint.ts'
 import { taskHistory } from './task-history.ts'
 import { dismissedRepairItemIds, pendingAcceptancePasses } from './failure-review.ts'
 import { canRepairItem } from './repair-allowance.ts'
@@ -161,7 +162,13 @@ export async function runTaskVerification(
       delete schedule.repairInvocationId
       schedule.processedCycleId = latest?.id
     } else if (latest?.completed && schedule.processedCycleId !== latest.id) {
-      processVerificationCycle(record, latest)
+      const current = {
+        ...latest,
+        state,
+        candidateRevision: record.invocations.filter(i => i.kind === 'repair').length,
+      }
+      const inputs = await verificationInputs(current, plan, dependencies)
+      if (await validCheckpoint(latest, inputs)) processVerificationCycle(record, latest)
     }
     refreshQueuedCriteria(record)
     // An explicit resume from a completed report performs fresh verification.
@@ -275,7 +282,7 @@ export async function runTaskVerification(
         ? { ...plan, obligations: plan.obligations.filter(o => !accepted.has(o.id)) }
         : plan
       identity = randomUUID()
-      const cycle: VerificationCycle = {
+      const fresh: VerificationCycle = {
         id: randomUUID(),
         identity,
         attempt: record.cycles.length + 1,
@@ -296,7 +303,19 @@ export async function runTaskVerification(
         plan: target ? selectedPlan(plan, target) : executionPlan,
         ...(passes.length ? { humanPasses: passes } : {}),
       }
-      record.cycles.push(cycle)
+      const inputs = await verificationInputs(fresh, plan, dependencies)
+      const cycle = await resumeCycle(state.taskRevalidationRequired ? undefined : record.cycles.at(-1), fresh, inputs)
+      if (cycle === fresh) record.cycles.push(cycle)
+      else {
+        identity = cycle.identity
+        state = {
+          ...state,
+          lastCheckResultPath: cycle.state.lastCheckResultPath,
+          lastBrowserSmokeResultPath: cycle.state.lastBrowserSmokeResultPath,
+          lastReviewResultPath: cycle.state.lastReviewResultPath,
+          reviewedTaskDiffHash: cycle.state.reviewedTaskDiffHash,
+        }
+      }
       await store.write(record)
       await appendEvent(
         state,

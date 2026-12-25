@@ -31,10 +31,11 @@ export function validateCycleChecks(cycle: VerificationCycle) {
     if (
       !original ||
       seen.has(entry.obligationId) ||
+      (entry.disputed !== undefined && entry.disputed !== true) ||
       typeof entry.diagnostic !== 'string' ||
       !entry.diagnostic.trim() ||
       Object.keys(entry).some(
-        (k) => !['obligationId', 'diagnostic', 'execution'].includes(k)
+        (k) => !['obligationId', 'diagnostic', 'execution', 'disputed'].includes(k)
       ) ||
       (entry.execution !== undefined &&
         (executionIssues(entry.execution, 'execution', true).length ||
