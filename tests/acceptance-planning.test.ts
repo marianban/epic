@@ -449,6 +449,11 @@ test('semantic review returns defects to the planner and only freezes the approv
   f.reviews.push(rejection, approval)
   await f.services.prepareVerification(f.state)
   assert.deepEqual(f.allowances, [5, 3])
+  for (const prompt of f.reviewPrompts) {
+    assert.match(prompt, /Reject only material defects/)
+    assert.match(prompt, /Exclude speculative edge cases, preferences and extra requirements/)
+    assert.match(prompt, /all identifiable blockers/)
+  }
   assert.match(f.reviewPrompts[0], /Create host/)
   assert.match(f.reviewPrompts[0], /#footer/)
   assert.match(f.prompts[1], /The selector matches the footer/)

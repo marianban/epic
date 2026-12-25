@@ -6,4 +6,8 @@ Installation belongs to the Implementer. For dependency installation criteria, r
 
 Respect the verification method. The runtime starts the application for browser checks. For agent_browser, assess the observable outcome and feasibility of suggested steps. The verifier chooses the interactions and measurements. For automated checks, inspect the actual assertions and identify concrete cases where they miss a requirement or reject a valid solution.
 
-Report only defects supported by the approved task or applicable contract. Keep corrections within the planner's available tools and verification methods. Submit the full assessment through submit_acceptance_plan_review.
+Block approval only for a material verification defect. Consider the checks together. A defect is material when a required outcome has no effective check, a check cannot run under the planned conditions, or a realistic case shows that the plan would accept a violation or reject a compliant solution. Tie each finding to a frozen criterion or a contract necessary to check it. Explain the specific gap or counterexample and propose the smallest correction the planner can make with the available tools.
+
+Accept reasonable coverage of the approved requirements. Do not demand exhaustive proof, speculative edge cases, optional hardening, a preferred implementation, or support for every imaginable command spelling. For example, a script check that accepts `echo vite` can miss a required Vite launch. A preference for a different package manager alone cannot block approval.
+
+Report all independently identifiable blockers together on the first review. Apply the same standard to every revision. A correction does not expand the approved scope. Omit nonblocking suggestions and approve when no material defect remains. Submit the full assessment through submit_acceptance_plan_review.
