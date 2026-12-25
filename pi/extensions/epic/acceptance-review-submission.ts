@@ -13,7 +13,7 @@ import {
 } from './plan-validation-error.ts'
 import type { ReviewScope } from './acceptance-review-scope.ts'
 
-const schema = obj({
+export const acceptanceReviewSchema = obj({
   approved: bool(),
   summary: text,
   inspectedObligationIds: arr(text),
@@ -36,7 +36,7 @@ const schema = obj({
   ),
 })
 
-export type AcceptanceReview = Static<typeof schema>
+export type AcceptanceReview = Static<typeof acceptanceReviewSchema>
 
 function coversExactly(ids: string[], required: string[]) {
   const actual = new Set(ids)
@@ -133,7 +133,7 @@ export function acceptanceReviewContract(scope: ReviewScope) {
     toolName: 'submit_acceptance_plan_review',
     description:
       'Report inspected obligations, reconcile prior blockers and submit current material defects.',
-    schema,
+    schema: acceptanceReviewSchema,
     maxSubmissions: 3,
     constrainedSampling: false,
     validate: (review) => validateReview(scope, review),

@@ -1,3 +1,4 @@
+import type { ReviewHistory } from './acceptance-review-scope.ts'
 import type {
   BrowserSmokeResult,
   CheckSuiteResult,
@@ -162,6 +163,7 @@ export interface TaskVerificationRecord {
   criteria: ApprovedCriterion[]
   criterionVersion: number
   plan?: VerificationPlan
+  pendingReview?: ReviewHistory
   plans: { plan: VerificationPlan; artifact: string }[]
   repairsPerItemLimit: number
   infrastructureLimit: number

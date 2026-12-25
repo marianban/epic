@@ -472,13 +472,13 @@ test('semantic review returns defects to the planner and only freezes the approv
   assert.equal(f.reviewPrompts.length, 2)
 })
 
-test('semantic rejection on the last submission blocks implementation until a fresh review batch', async (t) => {
+test('resume after final rejection restores the candidate and resets submission allowances', async (t) => {
   const f = await fixture(t, [
     ...Array<string>(4).fill(malformedPlan()),
-    JSON.stringify(validPlan()),
+    JSON.stringify(validPlan()).replace('#game-container', '#footer'),
     JSON.stringify(validPlan()),
   ])
-  f.reviews.push(rejection)
+  f.reviews.push(rejection, resolved)
   f.actor.send({ type: 'TASK.APPROVE' })
   await waitFor(f.actor, (s) => s.matches('acceptancePlanningFailed'), {
     timeout: 2000,
@@ -493,8 +493,79 @@ test('semantic rejection on the last submission blocks implementation until a fr
   f.actor.send({ type: 'EPIC.RESUME' })
   await waitFor(f.actor, (s) => s.matches('awaitingReview'), { timeout: 2000 })
   assert.equal(f.reviewPrompts.length, 2)
-  assert.equal(f.reviewPrompts[1], f.reviewPrompts[0])
+  assert.deepEqual(f.allowances, [5, 5])
+  assert.match(f.prompts[1], /#footer/)
+  assert.match(f.prompts[1], /F1\.1/)
+  assert.match(f.reviewPrompts[1], /Revision review/)
+  const events = await loadEpicEvents(f.state)
+  const batches = events.filter(e => e.type === 'acceptance_plan_batch_started')
+  assert.deepEqual(batches.map(e => [e.payload.attempt, e.payload.revision]), [[0, 1], [0, 2]])
+  assert.notEqual(batches[0].payload.batchId, batches[1].payload.batchId)
+  const record = await f.store.read()
+  assert.equal(record.pendingReview, undefined)
+  assert.deepEqual(record.plans.map(entry => entry.plan), [validPlan()])
   assert.equal(f.work.implement, 1)
+})
+
+test('resumed review retains resolved evidence and stable IDs through a later local failure', async t => {
+  const plan = JSON.stringify(validPlan())
+  const f = await fixture(t, [plan, plan, malformedPlan(), plan])
+  f.state.maxAcceptancePlanRepairs = 0
+  const another = {
+    ...rejection.submission.value.findings[0],
+    problem: 'Missing visibility assertion.',
+    justification: 'The changed selector also matches hidden hosts.',
+  }
+  f.reviews.push(rejection, {
+    ...rejection,
+    submission: {
+      kind: 'acceptance_plan_review',
+      value: {
+        ...rejection.submission.value,
+        findings: [another],
+        reconciliation: resolved.submission.value.reconciliation,
+      },
+    },
+  }, {
+    ...resolved,
+    submission: {
+      kind: 'acceptance_plan_review',
+      value: {
+        ...resolved.submission.value,
+        reconciliation: [{ id: 'F2.1', disposition: 'resolved', evidence: 'Visibility checked.' }],
+      },
+    },
+  })
+  for (let i = 0; i < 3; i++)
+    await assert.rejects(f.services.prepareVerification(f.state), AcceptancePlanningError)
+  const record = await f.store.read()
+  assert.equal(record.pendingReview?.revision, 3)
+  assert.deepEqual(record.plans, [])
+  assert.equal(record.plan, undefined)
+  await f.services.prepareVerification(f.state)
+  assert.match(f.prompts[3], /Selector checks the host/)
+  assert.match(f.prompts[3], /Missing visibility assertion/)
+  const review = JSON.parse(f.reviewPrompts[2].split('\n').at(-1) ?? '')
+  assert.equal(review.revision, 3)
+  assert.deepEqual(review.scope.openIds, ['F2.1'])
+  assert.deepEqual(review.scope.resolvedIds, ['F1.1'])
+  assert.equal(review.resolved[0].resolution, 'Selector checks the host.')
+  assert.equal((await f.store.read()).pendingReview, undefined)
+})
+
+test('stale or corrupt pending reviews stop before another planner invocation', async t => {
+  const f = await fixture(t, [JSON.stringify(validPlan())])
+  f.state.maxAcceptancePlanRepairs = 0
+  f.reviews.push(rejection)
+  await assert.rejects(f.services.prepareVerification(f.state), /Wrong selector/)
+  const record = await f.store.read()
+  assert.ok(record.pendingReview?.previous)
+  await f.store.write({ ...record, criterionVersion: 2 })
+  await assert.rejects(f.services.prepareVerification(f.state), /frozen criterion version/)
+  record.pendingReview.previous.review.findings[0].id = 'F2.1'
+  await f.store.write(record)
+  await assert.rejects(f.services.prepareVerification(f.state), /Invalid pending acceptance finding ID/)
+  assert.equal(f.prompts.length, 1)
 })
 
 test('missing, incomplete, contradictory and failed reviews cannot approve a plan', async (t) => {

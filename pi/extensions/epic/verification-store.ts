@@ -1,3 +1,4 @@
+import { validatePendingReview } from './pending-acceptance-review.ts'
 import { validateVerificationPlan } from './verification-plan.ts'
 import { assertCommandProtocol } from './verification-command-verdict.ts'
 import { implementationNote } from './task-history.ts'
@@ -57,6 +58,7 @@ export class VerificationStore {
       !Array.isArray(value.decisions)
     )
       throw new Error('Invalid task verification ledger.')
+    if (value.pendingReview !== undefined) validatePendingReview(value)
     value.plan?.obligations.forEach(assertCommandProtocol)
     if (value.plan?.obligations.some(o => o.method === 'project_changes'))
       validateVerificationPlan(value.plan, value.criteria, value.criterionVersion)

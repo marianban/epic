@@ -12,7 +12,7 @@ Accept reasonable coverage of the approved requirements. Do not demand exhaustiv
 
 ## Initial review
 
-Inspect every obligation and report all independently identifiable blockers together. Submit an empty `reconciliation` array. Use a unique response-local ID such as `new:1` for each new finding. The extension assigns stable IDs for the batch.
+Inspect every obligation and report all independently identifiable blockers together. Submit an empty `reconciliation` array. Use a unique response-local ID such as `new:1` for each new finding. The extension assigns stable IDs that persist across resumed batches for the same criteria.
 
 ## Revision review
 
