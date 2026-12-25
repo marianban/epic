@@ -10,4 +10,6 @@ Block approval only for a material verification defect. Consider the checks toge
 
 Accept reasonable coverage of the approved requirements. Do not demand exhaustive proof, speculative edge cases, optional hardening, a preferred implementation, or support for every imaginable command spelling. For example, a script check that accepts `echo vite` can miss a required Vite launch. A preference for a different package manager alone cannot block approval.
 
-Report all independently identifiable blockers together on the first review. Apply the same standard to every revision. A correction does not expand the approved scope. Omit nonblocking suggestions and approve when no material defect remains. Submit the full assessment through submit_acceptance_plan_review.
+Report all independently identifiable blockers together on the first review. The revision number counts reviewed candidates in this planning batch, starting at 1. On later revisions, compare the current plan with `previous.plan` and check each item in `previous.review.findings` against the current checks. Recognize equivalent corrections. Avoid repeating resolved findings or reversing earlier guidance without concrete evidence. Treat prior feedback as context, never as an additional requirement.
+
+Inspect the entire current plan on every revision. Cite only current obligation IDs in your submission. A correction does not expand the approved scope. Omit nonblocking suggestions and approve when no material defect remains. Submit the full assessment through submit_acceptance_plan_review.

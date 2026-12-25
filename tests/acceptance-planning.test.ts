@@ -468,19 +468,20 @@ test('semantic review returns defects to the planner and only freezes the approv
   assert.deepEqual(
     events
       .filter((e) => e.type === 'acceptance_plan_reviewed')
-      .map((e) => [e.payload.attempt, e.payload.approved]),
+      .map((e) => [e.payload.attempt, e.payload.revision, e.payload.approved]),
     [
-      [2, false],
-      [3, true],
+      [2, 1, false],
+      [3, 2, true],
     ]
   )
   await f.services.prepareVerification(f.state)
   assert.equal(f.reviewPrompts.length, 2)
 })
 
-test('semantic rejection on the last allowed submission blocks implementation', async (t) => {
+test('semantic rejection on the last submission blocks implementation until a fresh review batch', async (t) => {
   const f = await fixture(t, [
     ...Array<string>(4).fill(malformedPlan()),
+    JSON.stringify(validPlan()),
     JSON.stringify(validPlan()),
   ])
   f.reviews.push(rejection)
@@ -495,6 +496,11 @@ test('semantic rejection on the last allowed submission blocks implementation', 
   assert.equal(f.work.implement, 0)
   assert.equal((await f.store.read()).plan, undefined)
   assert.equal(f.reviewPrompts.length, 1)
+  f.actor.send({ type: 'EPIC.RESUME' })
+  await waitFor(f.actor, (s) => s.matches('awaitingReview'), { timeout: 2000 })
+  assert.equal(f.reviewPrompts.length, 2)
+  assert.equal(f.reviewPrompts[1], f.reviewPrompts[0])
+  assert.equal(f.work.implement, 1)
 })
 
 test('missing, incomplete, contradictory and failed reviews cannot approve a plan', async (t) => {
@@ -626,6 +632,37 @@ test('zero planning repairs allows exactly one call independently of infrastruct
 })
 
 const proseOnly = { output: JSON.stringify(validPlan()) }
+
+test('review history follows only the last reviewed candidate across retries and local corrections', async (t) => {
+  const current = JSON.stringify(validPlan())
+  const first = current.replace('#game-container', '#footer')
+  const second = current.replace('#game-container', '#page-footer')
+  const f = await fixture(t, [
+    first,
+    proseOnly,
+    malformedPlan(),
+    second,
+    current,
+  ])
+  f.reviews.push(rejection, rejection, approval)
+  await f.services.prepareVerification(f.state)
+
+  const reviews = f.reviewPrompts.map((prompt) =>
+    JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
+  )
+  assert.deepEqual(reviews.map((r) => r.revision), [1, 2, 3])
+  assert.equal(reviews[0].previous, undefined)
+  assert.deepEqual(reviews[1].previous, {
+    plan: JSON.parse(first),
+    review: rejection.submission?.value,
+  })
+  assert.deepEqual(reviews[2].previous, {
+    plan: JSON.parse(second),
+    review: rejection.submission?.value,
+  })
+  assert.deepEqual(reviews[2].plan, validPlan())
+  assert.doesNotMatch(f.reviewPrompts[2], /#footer/)
+})
 
 test('missing submission retries with feedback and preserves the full repair allowance', async (t) => {
   const f = await fixture(t, [
