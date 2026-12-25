@@ -1,3 +1,4 @@
+import { registerShellValidationTool } from './shell-validation-tool.ts'
 import { registerProjectChangesTool, listsGitChanges } from './project-changes.ts'
 import * as path from 'node:path'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
@@ -50,6 +51,7 @@ export function redactSecrets(value: string): string {
 export default function epicToolGuard(pi: ExtensionAPI): void {
   const root = process.cwd()
   const role = process.env.PI_EPIC_ROLE ?? 'unknown'
+  registerShellValidationTool(pi)
   registerProjectChangesTool(pi, root, process.env.PI_EPIC_TASK_BASELINE)
   pi.on('tool_call', (event) => {
     const input = event.input as Record<string, unknown>

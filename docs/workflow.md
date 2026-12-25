@@ -60,14 +60,18 @@ flowchart TD
 
 The Scout, Planner, Plan Reviewer, Task Planner, Verification Planner, Verification Plan Reviewer, Implementer and Reviewer finish by calling a required `submit_*` tool. If one stops normally with empty output or prose before the tool accepts a result, Pi sends **one reminder per invocation** naming the required tool. The agent continues in the same session with its existing context and deadline. The run log records an `epic-submission-reminder` entry.
 
-The reminder consumes no submission or repair attempt. The next tool call still counts and must pass validation. A second omission follows the role’s existing failure or retry rules. Cancellation, provider errors, output limits and exhausted submissions skip the reminder. The Task Reviewer and Handoff Writer return text, and the browser Verifier records individual conclusions, so these roles keep their own completion checks.
+The reminder consumes no submission or repair attempt. The next submission still counts and must pass validation. A second omission follows the role’s existing failure or retry rules. Cancellation, provider errors, output limits and exhausted submissions skip the reminder. The Task Reviewer and Handoff Writer return text, and the browser Verifier records individual conclusions, so these roles keep their own completion checks.
 
 ## 1. Start and review the plan
 
 Run `/epic <epic>` from the project root with no active epic. Use an existing Git worktree with a configured Git identity. Project settings live in `.pi/epic.config.json`. See the [configuration example](../pi/epic.config.example.json) and [optional package skills](#package-skills).
 
+When loading configuration, the extension checks shell syntax in `checks.fast`, `checks.full`, `checks.final`, `checks.focusedTests` and `checks.fallow`. Correct the reported field or array entry before retrying.
+
 ```mermaid
 flowchart TD
+    Config{"Configured shell commands parse?"} -->|No| Fix["Correct the reported configuration field and retry"]
+    Config -->|Yes| Start
     Start["Prepare skills and save Epic.md"] --> Scout["Scout the repository and submit_scout_report"]
     Scout --> Draft["Planner calls submit_plan"]
     Draft -->|More evidence needed within limit| Scout
@@ -105,6 +109,8 @@ flowchart TD
     Revise --> Review
     Review -->|Approve| Freeze["Freeze acceptance criteria"]
     Freeze --> Plan["Plan scenarios for every criterion"]
+    Plan -->|Optional| Check["Check syntax with validate_shell_command and fix errors"]
+    Check --> Submit
     Plan --> Submit["Submit the acceptance plan"]
     Submit --> Validate{"Local validation passes?"}
     Validate -->|No, attempts remain| Correct["Correct the reported errors"]
@@ -231,6 +237,10 @@ For the first three checks, supply a nonempty `paths` array of literal repositor
 A targeted recheck of `scope` also runs semantic review. The Reviewer records one assessment keyed by the exact criterion ID. Missing, ambiguous or pending assessments leave the scope inconclusive. Explicit path checks remain independent of that judgment.
 
 ### Acceptance commands
+
+All agents can use `validate_shell_command` to parse a single `command` or up to 64 `commands` with unique IDs. For example, `{"commands":[{"id":"AC1:O1","command":"npm run build"}]}` returns a result for that ID. The tool spends no submission or repair attempts.
+
+The extension runs `/bin/sh -n` on every submitted acceptance command and correction, even when the agent skips the tool. A syntax error identifies the command field and counts as a rejected submission. The parser reads the command without running it. It cannot confirm executable availability, assertion behavior or the syntax of embedded programs.
 
 The planner writes each obligation’s `expected` as a plain-language observable result independent of the command. During submission, the extension compiles simple, literal, quoted `node -e` and `node --eval` scripts without executing them. It returns regex syntax errors for correction in the same session. Dynamic patterns, other languages and valid expressions that match unintended text still need runtime verification.
 

@@ -1,3 +1,4 @@
+import { shellSyntaxError, shellSyntaxTimeoutMs } from './shell-syntax.ts'
 import { validatePackageSkills } from './package-skill-config.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -22,6 +23,11 @@ function object(value: unknown, field: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`Invalid epic configuration ${field}: expected an object.`)
   return value as Record<string, unknown>
 }
+function checkCommand(command: string, field: string): void {
+  const error = shellSyntaxError(command, shellSyntaxTimeoutMs)
+  if (error) throw new Error(`Invalid epic configuration checks.${field}: ${error}`)
+}
+
 function checks(value: EpicConfig['checks']): NonNullable<EpicConfig['checks']> {
   if (value === undefined) return {}
   const result = object(value, 'checks')
@@ -29,9 +35,13 @@ function checks(value: EpicConfig['checks']): NonNullable<EpicConfig['checks']> 
     const commands = result[key]
     if (commands !== undefined && (!Array.isArray(commands) || commands.some((command) => typeof command !== 'string' || !command.trim())))
       throw new Error(`Invalid epic configuration checks.${key}: expected non-empty command strings.`)
+    if (Array.isArray(commands))
+      commands.forEach((command, index) => checkCommand(command, `${key}[${index}]`))
   }
   for (const key of ['focusedTests', 'fallow', 'fallowBaseline'])
     if (result[key] !== undefined && typeof result[key] !== 'string') throw new Error(`Invalid epic configuration checks.${key}: expected a string.`)
+  for (const key of ['focusedTests', 'fallow'] as const)
+    if (value[key] !== undefined) checkCommand(value[key], key)
   return value
 }
 

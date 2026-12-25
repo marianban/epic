@@ -143,6 +143,7 @@ test('planner invocation collects a successful tool-only submission after a prov
     async (invocation: string) => {
       assert.match(invocation, /acceptance-planner-tools.ts/)
       assert.match(invocation, /inspect_project_changes/)
+      assert.match(invocation, /validate_shell_command/)
       assert.match(invocation, /submit_acceptance_plan/)
       return quoteProcessInvocation(process.execPath, [
         '-e',

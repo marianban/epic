@@ -5,7 +5,7 @@ import type {
   VerificationObligation,
 } from './verification-types.ts'
 
-export const commandInstructions = `Write expected as a plain-language observable result independent of the command. Use it and the frozen criterion as the assertion. Check escaping after JSON and shell decoding. In JavaScript regex literals use a single backslash for whitespace (\\s), not a literal backslash followed by s. Set commandProtocol to "verdict-v1" for every command. After evaluating the assertion, emit exactly one JSON object on stdout with outcome "pass" (exit 0) or "fail" (exit 10) and a nonempty observation describing what was measured. Send diagnostics to stderr. On execution errors emit no verdict. Never convert exceptions or arbitrary nonzero exits to assertion failures.`
+export const commandInstructions = `Write expected as a plain-language observable result independent of the command. Use it and the frozen criterion as the assertion. Use validate_shell_command to check shell syntax before submission, batching commands by obligation ID. Check escaping after JSON and shell decoding. In JavaScript regex literals use a single backslash for whitespace (\\s), not a literal backslash followed by s. Set commandProtocol to "verdict-v1" for every command. After evaluating the assertion, emit exactly one JSON object on stdout with outcome "pass" (exit 0) or "fail" (exit 10) and a nonempty observation describing what was measured. Send diagnostics to stderr. On execution errors emit no verdict. Never convert exceptions or arbitrary nonzero exits to assertion failures.`
 
 export function assertCommandProtocol(
   obligation: VerificationObligation

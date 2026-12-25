@@ -1,3 +1,4 @@
+import { shellValidationToolName } from './shell-validation-tool.ts'
 import {
   submissionCollector,
   type SubmissionOptions,
@@ -393,8 +394,9 @@ export async function runAgent(
     guard,
     '--tools',
     [
-      ...tools.filter(tool => tool !== 'inspect_project_changes'),
+      ...tools.filter(tool => tool !== 'inspect_project_changes' && tool !== shellValidationToolName),
       'inspect_project_changes',
+      shellValidationToolName,
       ...(toolName ? [toolName] : []),
       ...(options.bridge
         ? ['browser_verify', 'browser_video_frames', 'browser_conclude']

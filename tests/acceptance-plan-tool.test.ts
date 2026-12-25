@@ -360,14 +360,30 @@ test('semantic validation preserves frozen criteria, coverage and execution requ
     )
 })
 
-test('plan submission rejects malformed regex literals without executing JavaScript', async t => {
-  const withCommand = (command: string) => ({
+function withCommand(command: string) {
+  return {
     ...plan(),
     obligations: [{
       id: 'task:O1', criterionId: 'task:AC1', expected: 'The game is visible.',
       method: 'static', commandProtocol: 'verdict-v1', command,
     }],
-  })
+  }
+}
+
+test('shell syntax errors reach the planner and parent before review', async t => {
+  const invalid = withCommand(`node -e 'const mount = /id=["'"']game-container["'"']/.test(h);'`)
+  const valid = withCommand(`node -e 'throw Error("must never execute")'`)
+  const result = await runPi(t, [[invalid], [valid]], 2)
+  assert.equal(result.errors.length, 1)
+  assert.match(result.errors[0], /invalid_shell_syntax/)
+  assert.ok(result.output.acceptancePlan)
+  const [issue] = result.output.acceptancePlan.submissions[0].issues
+  assert.equal(issue.path, 'obligations[0].command')
+  assert.equal(issue.code, 'invalid_shell_syntax')
+  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+})
+
+test('plan submission rejects malformed regex literals without executing JavaScript', async t => {
   const valid = withCommand(`node -e 'throw Error("must never execute"); /visible/.test("visible")'`)
   const result = await runPi(t, [
     [withCommand('node -e "const bad = /[/"')],

@@ -1,3 +1,4 @@
+import { shellSyntaxError, shellSyntaxTimeoutMs } from './shell-syntax.ts'
 import { listsGitChanges } from './project-changes.ts'
 import { isRepositoryRelativePath } from './review-paths.ts'
 import { compilePlaywrightCode } from './browser-playwright.ts'
@@ -148,8 +149,12 @@ export function planSemanticIssues(
     if (obligation.command !== undefined && obligation.commandProtocol !== 'verdict-v1')
       add(`${prefix}.commandProtocol`, 'invalid_command_protocol', 'Incompatible acceptance command. Expected commandProtocol verdict-v1.')
     if (scenarioVersion !== undefined && typeof obligation.command === 'string') {
-      const error = regexSyntaxError(obligation.command)
-      if (error) add(`${prefix}.command`, 'invalid_regex', error)
+      const shellError = shellSyntaxError(obligation.command, shellSyntaxTimeoutMs)
+      if (shellError) add(`${prefix}.command`, 'invalid_shell_syntax', shellError)
+      else {
+        const error = regexSyntaxError(obligation.command)
+        if (error) add(`${prefix}.command`, 'invalid_regex', error)
+      }
     }
     if (typeof obligation.command === 'string' && listsGitChanges(obligation.command, true))
       add(prefix + '.command', 'git_change_command', 'Use method project_changes instead of parsing Git changes.')
