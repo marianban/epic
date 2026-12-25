@@ -118,7 +118,11 @@ flowchart TD
     Retry -->|No| Pause
     Pause -->|/epic-resume| Reset["Reset retry and repair limits"]
     Reset --> Plan
-    Validate -->|Yes| Inspect{"Verification Plan Reviewer approves the checks?"}
+    Validate -->|Yes| Mode{"Previous rejected candidate in this batch?"}
+    Mode -->|No| FullReview["Review all obligations"]
+    Mode -->|Yes| FocusedReview["Review changes and reconcile prior blockers"]
+    FullReview --> Inspect{"Verification Plan Reviewer approves the checks?"}
+    FocusedReview --> Inspect
     Inspect -->|Defects and attempts remain| ReviseChecks["Return plan and findings to a fresh Verification Planner session"]
     ReviseChecks --> Submit
     Inspect -->|Review failed or no attempts left| Pause
@@ -131,8 +135,10 @@ An independent Verification Planner submits a complete set of scenarios through 
 
 The read-only Verification Plan Reviewer inspects each locally valid candidate against the approved task, relevant source and available dependency contracts. It checks whether assertions could pass broken behavior or reject a valid solution, and whether browser steps can establish and observe the required state. This review happens before implementation, without running the proposed checks. For dependency installation, the reviewer checks that the plan inspects the resulting installation and lockfile. The Implementer runs the installation command.
 
-- The Verification Plan Reviewer calls `submit_acceptance_plan_review` and lists every inspected obligation exactly once. Each blocking finding identifies an obligation, problem, evidence and required correction. The extension records the verdict and findings in `acceptance_plan_reviewed`.
-- A rejection sends the candidate and all findings to a fresh Verification Planner session. The Verification Plan Reviewer receives the immediately preceding rejected plan and review alongside the current candidate. It checks prior findings and inspects the full current plan. The `revision` field in `acceptance_plan_reviewed` starts at 1 per batch and counts reviewed candidates only. Local validation failures and empty retries leave it unchanged. Only approved plans enter the saved plan history. Resume reuses an already saved plan. A fresh planning batch starts without prior review context.
+- **Initial review.** The Verification Plan Reviewer inspects every obligation and submits all material blockers together through `submit_acceptance_plan_review`. Each finding identifies an obligation, problem, evidence and required correction. The extension replaces response-local IDs such as `new:1` with stable batch IDs such as `F1.1`.
+- **Revision review.** A fresh Verification Planner receives the rejected candidate and review. The reviewer compares the new candidate with that same history. Required inspection covers added or changed checks, prior open finding targets and remaining checks for criteria that lost an obligation. Unaffected decisions stand unless a change affects them or concrete evidence reveals a missed material defect.
+- **Reconciliation.** Every previously open ID needs current evidence and an explicit open or resolved disposition. Open findings keep their IDs and updated feedback. New and reopened findings require justification on revisions. Reopened defects reuse their resolved IDs. Approval requires no outstanding blockers. Invalid submissions receive tool validation feedback.
+- **History.** Each `acceptance_plan_reviewed` event records the scope, verdict, findings and reconciliation. The revision starts at 1 per batch and counts reviewed candidates only. Local validation failures and empty retries leave it unchanged. Only approved plans enter the saved plan history. Resume reuses an already saved plan. A fresh planning batch starts without prior review context.
 - Local corrections and semantic revisions share `1 + maxAcceptancePlanRepairs` planner submissions per batch, including calls Pi rejects before execution. The default allows **4 repairs** (**5 total submissions**). Review and planning use their agent timeouts and leave the verification budget untouched.
 - If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria and any pending review feedback. By default, `maxAcceptancePlanRetries` allows **2 retries** for empty sessions across the batch. Setting it to `0` disables these retries. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.

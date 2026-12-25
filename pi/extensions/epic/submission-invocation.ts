@@ -1,3 +1,4 @@
+import type { ReviewScope } from './acceptance-review-scope.ts'
 import { acceptanceReviewContract } from './acceptance-review-submission.ts'
 import { planContract, type PlanContext } from './plan-submission.ts'
 import { scoutContract } from './scout-submission.ts'
@@ -12,7 +13,7 @@ export type SubmissionContext =
   | { kind: 'scout_report' }
   | ({ kind: 'plan' } & PlanContext)
   | ({ kind: 'task_plan' } & TaskPlanContext)
-  | { kind: 'acceptance_plan_review'; ids: string[] }
+  | { kind: 'acceptance_plan_review'; scope: ReviewScope }
   | { kind: 'review'; context: FindingReviewContext }
   | {
       kind: 'browser_evidence_review'
@@ -31,7 +32,7 @@ export function resolveSubmission(
     case 'task_plan':
       return taskPlanContract(input)
     case 'acceptance_plan_review':
-      return acceptanceReviewContract(input.ids)
+      return acceptanceReviewContract(input.scope)
     case 'review':
       return reviewContract(input.context)
     case 'browser_evidence_review':

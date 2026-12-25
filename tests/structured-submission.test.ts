@@ -37,7 +37,7 @@ const review = {
 }
 const context = { findings: [], targetId: undefined }
 test('verification plan review and implementation review require distinct roles', () => {
-  const plan: SubmissionContext = { kind: 'acceptance_plan_review', ids: ['AC1:O1'] }
+  const plan: SubmissionContext = { kind: 'acceptance_plan_review', scope: { mode: 'initial', ids: ['AC1:O1'] } }
   const role = 'verification-plan-reviewer'
   checkSubmissionRole(role, plan)
   assert.throws(() => checkSubmissionRole('reviewer', plan), /Invalid submission context/)
@@ -49,6 +49,7 @@ test('acceptance review requires complete inspection and known finding IDs', asy
   const ids = ['AC1:O1', 'AC1:O2']
   const kind = 'acceptance_plan_review'
   const finding = {
+    id: 'new:1',
     obligationId: ids[0],
     problem: 'The check rejects a required argument.',
     evidence: 'It matches restart() while the task requires restart({}).',
@@ -58,9 +59,10 @@ test('acceptance review requires complete inspection and known finding IDs', asy
     approved: false,
     summary: 'The restart assertion contradicts the task.',
     inspectedObligationIds: ids,
+    reconciliation: [],
     findings: [finding],
   }
-  const result = await run(t, { kind, ids }, [
+  const result = await run(t, { kind, scope: { mode: 'initial', ids } }, [
     [{ ...value, inspectedObligationIds: [ids[0], ids[0]] }],
     [{ ...value, findings: [{ ...finding, obligationId: 'unknown' }] }],
     [value],

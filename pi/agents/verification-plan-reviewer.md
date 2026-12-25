@@ -10,6 +10,16 @@ Block approval only for a material verification defect. Consider the checks toge
 
 Accept reasonable coverage of the approved requirements. Do not demand exhaustive proof, speculative edge cases, optional hardening, a preferred implementation, or support for every imaginable command spelling. For example, a script check that accepts `echo vite` can miss a required Vite launch. A preference for a different package manager alone cannot block approval.
 
-Report all independently identifiable blockers together on the first review. The revision number counts reviewed candidates in this planning batch, starting at 1. On later revisions, compare the current plan with `previous.plan` and check each item in `previous.review.findings` against the current checks. Recognize equivalent corrections. Avoid repeating resolved findings or reversing earlier guidance without concrete evidence. Treat prior feedback as context, never as an additional requirement.
+## Initial review
 
-Inspect the entire current plan on every revision. Cite only current obligation IDs in your submission. A correction does not expand the approved scope. Omit nonblocking suggestions and approve when no material defect remains. Submit the full assessment through submit_acceptance_plan_review.
+Inspect every obligation and report all independently identifiable blockers together. Submit an empty `reconciliation` array. Use a unique response-local ID such as `new:1` for each new finding. The extension assigns stable IDs for the batch.
+
+## Revision review
+
+Compare the current candidate with `previous.plan` and `previous.review.findings`. Inspect every check in `scope.requiredIds`. These cover prior blockers, changed or added checks and coverage affected by removals. Check for regressions and consequences of those changes. Preserve unaffected decisions. Revisit an unchanged check outside that scope only for a concrete impact or a previously missed material defect. Earlier feedback supplies context and cannot expand the approved requirements.
+
+Reconcile each previously open finding exactly once by stable ID. Give current evidence for each disposition. Mark equivalent corrections `resolved` and omit them from findings. For an `open` finding, update the feedback under the same ID even if the check moved or changed wording. Anchor it to the relevant current obligation. Never assign a fresh ID to the same defect.
+
+A new blocker or a recurrence of a resolved defect requires a `justification` describing what changed or what concrete evidence was missed and why it matters. Reuse the ID in `resolved` for a recurrence. Only genuinely new defects use `new:N` IDs.
+
+In both modes list each inspected current obligation once. Omit nonblocking suggestions and approve when no material defect remains. Submit through submit_acceptance_plan_review.

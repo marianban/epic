@@ -92,41 +92,36 @@ const ctx = {
   ui: { notify: () => undefined, setStatus: () => undefined },
 } as unknown as ExtensionContext
 
-const approval: AgentRunResult = {
-  role: 'verification-plan-reviewer',
-  exitCode: 0,
-  output: '',
-  stderr: '',
-  stdoutLogPath: 'reviewer.log',
-  submission: {
-    kind: 'acceptance_plan_review',
-    value: {
-      approved: true,
-      summary: 'The check directly inspects the host.',
-      inspectedObligationIds: ['task-1:AC1:O1'],
-      findings: [],
-    },
-  },
+function reviewResult(disposition: 'initial' | 'open' | 'resolved' | 'approved') {
+  const approved = disposition === 'approved' || disposition === 'resolved'
+  const value = {
+    approved,
+    summary: approved ? 'The check directly inspects the host.' : 'Wrong target.',
+    inspectedObligationIds: ['task-1:AC1:O1'],
+    reconciliation: disposition === 'initial' || disposition === 'approved' ? [] : [{
+      id: 'F1.1', disposition, evidence: approved ? 'Selector checks the host.' : 'Still checks the footer.',
+    }],
+    findings: approved ? [] : [{
+      id: disposition === 'initial' ? 'new:1' : 'F1.1',
+      obligationId: 'task-1:AC1:O1',
+      problem: 'Wrong selector.',
+      evidence: 'The selector matches the footer.',
+      requiredFix: 'Inspect the game container.',
+    }],
+  }
+  return {
+    role: 'verification-plan-reviewer',
+    exitCode: 0,
+    output: '',
+    stderr: '',
+    stdoutLogPath: 'reviewer.log',
+    submission: { kind: 'acceptance_plan_review', value },
+  } satisfies AgentRunResult
 }
-const rejection: AgentRunResult = {
-  ...approval,
-  submission: {
-    kind: 'acceptance_plan_review',
-    value: {
-      approved: false,
-      summary: 'Wrong target.',
-      inspectedObligationIds: ['task-1:AC1:O1'],
-      findings: [
-        {
-          obligationId: 'task-1:AC1:O1',
-          problem: 'Wrong selector.',
-          evidence: 'The selector matches the footer.',
-          requiredFix: 'Inspect the game container.',
-        },
-      ],
-    },
-  },
-}
+const approval = reviewResult('approved')
+const rejection = reviewResult('initial')
+const unresolved = reviewResult('open')
+const resolved = reviewResult('resolved')
 
 async function fixture(
   t: TestContext,
@@ -177,10 +172,9 @@ async function fixture(
         if (options.role === 'verification-plan-reviewer') {
           assert.equal(options.profile.systemPromptPath, '.pi/agents/verification-plan-reviewer.md')
           assert.deepEqual(options.profile.tools, ['read', 'grep', 'find', 'ls'])
-          assert.deepEqual(options.submission, {
-            kind: 'acceptance_plan_review',
-            ids: ['task-1:AC1:O1'],
-          })
+          assert.equal(options.submission?.kind, 'acceptance_plan_review')
+          assert.deepEqual(options.submission.scope, JSON.parse(options.prompt.slice(options.prompt.lastIndexOf('\n') + 1)).scope)
+          assert.deepEqual(options.submission.scope.ids, ['task-1:AC1:O1'])
           assert.equal(options.profile.readOnly, true)
           assert.equal(options.bridge, undefined)
           reviewPrompts.push(options.prompt)
@@ -446,7 +440,7 @@ test('semantic review returns defects to the planner and only freezes the approv
     wrong,
     JSON.stringify(validPlan()),
   ])
-  f.reviews.push(rejection, approval)
+  f.reviews.push(rejection, resolved)
   await f.services.prepareVerification(f.state)
   assert.deepEqual(f.allowances, [5, 3])
   for (const prompt of f.reviewPrompts) {
@@ -514,6 +508,7 @@ test('missing, incomplete, contradictory and failed reviews cannot approve a pla
         value: {
           approved: true,
           summary: 'OK',
+          reconciliation: [],
           inspectedObligationIds: [],
           findings: [],
         },
@@ -526,6 +521,7 @@ test('missing, incomplete, contradictory and failed reviews cannot approve a pla
         value: {
           approved: false,
           summary: 'OK',
+          reconciliation: [],
           inspectedObligationIds: ['task-1:AC1:O1'],
           findings: [],
         },
@@ -644,7 +640,7 @@ test('review history follows only the last reviewed candidate across retries and
     second,
     current,
   ])
-  f.reviews.push(rejection, rejection, approval)
+  f.reviews.push(rejection, unresolved, resolved)
   await f.services.prepareVerification(f.state)
 
   const reviews = f.reviewPrompts.map((prompt) =>
@@ -654,11 +650,14 @@ test('review history follows only the last reviewed candidate across retries and
   assert.equal(reviews[0].previous, undefined)
   assert.deepEqual(reviews[1].previous, {
     plan: JSON.parse(first),
-    review: rejection.submission?.value,
+    review: {
+      ...rejection.submission.value,
+      findings: [{ ...rejection.submission.value.findings[0], id: 'F1.1' }],
+    },
   })
   assert.deepEqual(reviews[2].previous, {
     plan: JSON.parse(second),
-    review: rejection.submission?.value,
+    review: unresolved.submission.value,
   })
   assert.deepEqual(reviews[2].plan, validPlan())
   assert.doesNotMatch(f.reviewPrompts[2], /#footer/)

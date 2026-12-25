@@ -201,7 +201,8 @@ function dependencies(calls: string[]): EpicServiceDependencies {
         value: {
           approved: true,
           summary: 'The proposed checks cover the approved criteria.',
-          inspectedObligationIds: input.submission.ids,
+          inspectedObligationIds: input.submission.scope.ids,
+          reconciliation: [],
           findings: [],
         },
       }
