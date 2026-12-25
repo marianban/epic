@@ -74,6 +74,7 @@ export class SubmissionSession<T> {
     }
   }
   validateCall(id: string) {
+    if (this.terminal) throw new Error('Post-terminal submission.')
     if (this.pending?.id !== id)
       throw new Error('Submission has no matching call.')
     return this.validate(this.pending.args)
@@ -93,8 +94,8 @@ export class SubmissionSession<T> {
       return
     }
     const id = event.toolCallId
-    if (typeof id !== 'string' || !id || this.terminal)
-      throw new Error('Invalid or post-terminal submission.')
+    if (typeof id !== 'string' || !id)
+      throw new Error('Invalid submission call ID.')
     if (event.type === 'tool_execution_start') {
       if (this.pending || this.seen.has(id))
         throw new Error('Duplicate or concurrent submission.')
@@ -106,6 +107,24 @@ export class SubmissionSession<T> {
       throw new Error('Submission result has no matching call.')
     const { args } = this.pending
     this.pending = undefined
+    // Pi emits start and end events even for calls skipped after an abort.
+    if (this.terminal) {
+      const result = event.result
+      const content =
+        result && typeof result === 'object' && 'content' in result
+          ? result.content
+          : undefined
+      if (
+        event.isError !== true ||
+        event.durationMs !== undefined ||
+        !Array.isArray(content) ||
+        content.length !== 1 ||
+        content[0]?.type !== 'text' ||
+        content[0]?.text !== 'Operation aborted'
+      )
+        throw new Error('Post-terminal submission was not canceled.')
+      return
+    }
     let errors: PlanValidationIssue[] = []
     if (event.isError === true) {
       try {

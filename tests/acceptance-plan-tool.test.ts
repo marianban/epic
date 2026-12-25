@@ -124,6 +124,12 @@ test('acceptance stops later submissions in the same tool batch', async (t) => {
   assert.equal(result.output.acceptancePlan?.submissions.length, 1)
   assert.equal(result.output.acceptancePlan?.protocolError, undefined)
   assert.deepEqual(result.output.acceptancePlan?.plan, plan())
+
+  const exhausted = await runPi(t, [[{ ...plan(), version: 2 }, plan()]], 1)
+  assert.equal(exhausted.requests, 1)
+  assert.equal(exhausted.output.acceptancePlan?.submissions.length, 1)
+  assert.equal(exhausted.output.acceptancePlan?.protocolError, undefined)
+  assert.equal(exhausted.output.acceptancePlan?.exhausted, true)
 })
 
 test('Pi coercion cannot silently normalize acceptance plans', async (t) => {

@@ -107,7 +107,11 @@ test('parent rejects unmatched, invalid and duplicate implementation submissions
     () => collect({ ...start, args: {} }, end),
     /Invalid implementation/
   )
-  assert.throws(() => collect(start, end, start), /post-terminal/)
+  assert.throws(() => collect(start, end, start), /Duplicate/)
+  assert.throws(
+    () => collect(start, end, { ...start, toolCallId: '2' }, { ...end, toolCallId: '2' }),
+    /Post-terminal/
+  )
   assert.equal(
     collect(start, { ...end, isError: true }).implementation,
     undefined
