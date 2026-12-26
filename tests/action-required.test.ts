@@ -308,9 +308,62 @@ test('checklist Tab enters actions, disabled actions cannot execute, and modal i
   await nextInput()
 })
 
+test('Tab navigates during a checklist save and a repeated Space cannot open a failure editor', async () => {
+  const saved = structuredClone(manualReview)
+  saved.items[1].status = 'not_checked'
+  const state = request({ manualReview: saved, actions: [
+    { id: 'continue', label: 'Continue', disabled: true },
+    { id: 'history', label: 'Review history', manualReview: saved },
+  ] })
+  const updates: DashboardAction[] = []
+  let finish!: () => void
+  const panel = new ActionRequired(state, identityTheme, async action => {
+    updates.push(action)
+    await new Promise<void>(resolve => { finish = resolve })
+  })
+  panel.handleInput('\x1b[B')
+  panel.handleInput(' ')
+  assert.equal(panel.handleInput('\t'), true)
+  assert.match(panel.render(110).join('\n'), /▸\[ Continue \]/)
+  assert.equal(panel.handleInput('\t'), true)
+  await nextInput()
+  assert.equal(updates[0]?.itemId, saved.items[1].id)
+  assert.equal(updates[0]?.status, 'passed')
+  saved.items[1].status = 'passed'
+  panel.setState(state)
+  finish()
+  await nextInput()
+  assert.match(panel.render(110).join('\n'), /▸\[ Review history \]/)
+  panel.handleInput('\t')
+  assert.equal(panel.handleInput('\x1b[32;1:2u'), true)
+  await nextInput()
+  assert.equal(updates.length, 1)
+})
+
+test('checkpoint indicates when the observation editor owns the keyboard', async () => {
+  let cancel!: () => void
+  const panel = new ActionRequired(request({ manualReview }), identityTheme, () =>
+    new Promise<void>(resolve => { cancel = resolve }))
+  panel.handleInput('\x1b[B')
+  panel.render(120)
+  panel.handleInput(' ')
+  const editing = panel.render(120).join('\n')
+  assert.match(editing, /Press Esc to return to the checklist/)
+  assert.doesNotMatch(editing, /▸\[/)
+  assert.equal(panel.handleInput('\t'), false)
+  assert.equal(panel.handleInput(' '), false)
+  await nextInput()
+  cancel()
+  await nextInput()
+  const restored = panel.render(120).join('\n')
+  assert.doesNotMatch(restored, /Editing an observation/)
+  assert.match(restored, /▸\[✓\] 2/)
+})
+
 test('failure editor requires feedback, cancellation preserves the saved item, and Enter edits observations', async () => {
   const before = structuredClone(manualReview)
-  const cancelled = await editManualReviewItem(manualReview, 'T1:MR2', 'failed', async (_title, value) => {
+  const cancelled = await editManualReviewItem(manualReview, 'T1:MR2', 'failed', async (title, value) => {
+    assert.equal(title, 'Step 2 — Failure observation (required) · Enter to save · Esc to cancel')
     assert.equal(value, 'Arrows work'); return undefined
   })
   assert.equal(cancelled, undefined)

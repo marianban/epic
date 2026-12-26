@@ -2,6 +2,7 @@ import { failureChecklistLines, nextFailureStatus } from './failure-checklist.ts
 import { checklistLines, nextReviewStatus } from './manual-checklist.ts'
 import type { Theme } from '@earendil-works/pi-coding-agent'
 import {
+  isKeyRepeat,
   parseKey,
   visibleWidth,
   wrapTextWithAnsi,
@@ -70,7 +71,8 @@ export class ActionRequired implements Component {
   private readonly executeAction: (
     action: DashboardAction
   ) => void | Promise<void>
-  private pending = false
+  private pending: 'save' | 'dialog' | undefined
+  private editingObservation = false
   private selectedItem = 0
   private checklistFocused = true
   private focusedActionId: string | undefined
@@ -119,10 +121,13 @@ export class ActionRequired implements Component {
 
   /** Returns true when the input was an action-panel key. */
   handleInput(data: string): boolean {
-    if (this.state === undefined || this.pending) return false
+    if (this.state === undefined || this.pending === 'dialog') return false
 
     const review = this.state.manualReview
     const key = parseKey(data)
+    if (key === 'space' || key === 'enter') {
+      if (this.pending === 'save' || isKeyRepeat(data)) return true
+    }
     const failures = this.state.failureReviewItems
     const items = failures?.length ? failures : review?.items
     if (items?.length) {
@@ -214,11 +219,18 @@ export class ActionRequired implements Component {
       void this.executeAction(action)
       return
     }
-    this.pending = true
+    const inlineSave =
+      (action.id === 'manual-review-update' && action.status !== undefined && action.status !== 'failed') ||
+      (action.id === 'failure-review-update' && action.failureStatus !== undefined)
+    this.pending = inlineSave ? 'save' : 'dialog'
+    this.editingObservation = !inlineSave &&
+      (action.id === 'manual-review-update' || action.id === 'failure-review-update')
+    this.invalidate()
     void Promise.resolve()
       .then(() => this.executeAction(action))
       .finally(() => {
-        this.pending = false
+        this.pending = undefined
+        this.editingObservation = false
         this.invalidate()
       })
   }
@@ -243,13 +255,14 @@ export class ActionRequired implements Component {
             this.theme.fg('text', state.message),
             Math.max(1, innerWidth)
           )
+    const selected = this.checklistFocused && !this.editingObservation ? this.selectedItem : undefined
     const manualReviewLines = state.failureReviewItems?.length
-      ? failureChecklistLines(state.failureReviewItems, this.checklistFocused ? this.selectedItem : undefined)
+      ? failureChecklistLines(state.failureReviewItems, selected)
           .flatMap((line) => wrapTextWithAnsi(line, Math.max(1, innerWidth)))
       : state.manualReview
       ? checklistLines(
           state.manualReview,
-          this.checklistFocused ? this.selectedItem : undefined
+          selected
         ).flatMap((line) => wrapTextWithAnsi(line, Math.max(1, innerWidth)))
       : this.renderManualReviewSteps(state.manualReviewSteps, innerWidth)
     const actionLines = this.renderActions(state.actions, innerWidth)
@@ -268,6 +281,9 @@ export class ActionRequired implements Component {
       ...(messageLines.length > 0 ? ['', ...messageLines] : []),
       ...(verificationStatusLines.length > 0 ? ['', ...verificationStatusLines] : []),
       ...(manualReviewLines.length > 0 ? ['', ...manualReviewLines] : []),
+      ...(this.editingObservation
+        ? ['', ...wrapTextWithAnsi('Editing an observation below. Press Esc to return to the checklist or Enter to save.', Math.max(1, innerWidth))]
+        : []),
       ...(reportLines.length > 0 ? ['', ...reportLines] : []),
       ...(actionLines.length > 0 ? ['', ...actionLines] : []),
     ]

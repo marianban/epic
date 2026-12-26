@@ -334,7 +334,7 @@ flowchart TD
 ```
 
 1. **Failure Review Steps** appear only for observed application defects, failed checks and application smoke failures. Infrastructure issues, missing evidence and queue status stay in the report. Request fixes or mark every finding **Pass**. If final verification is pending, choose **Continue (+15 minutes)** to finish the remaining checks. Otherwise choose **Continue to manual review**. This saves your decisions and closes failure review for this report.
-2. **Manual Review Steps** are required for every task. If there are no listed failures, start here. Confirm each step and mark it **Pass** before choosing **Continue (approve task)**. If a step fails, record an observation and request fixes.
+2. **Manual Review Steps** are required for every task. If there are no listed failures, start here. Confirm each step and mark it **Pass** before choosing **Continue (approve task)**. If a step fails, record an observation and request fixes. In the observation editor, Enter saves and Esc cancels, preserving the previous status. Tab moves from the checklist to Continue, then to Review history.
 
 Press **Space** to cycle through **Unchecked → Pass → Fail → Unchecked**. On a failure, **Pass** accepts it without a fix, **Fail** requests a fix and **Unchecked** leaves it eligible for repair. Returning to **Unchecked** clears only that finding's decision on this report. Press **Enter** after choosing Pass or Fail to edit an optional observation.
 
