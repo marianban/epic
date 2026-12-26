@@ -7,6 +7,11 @@ import { PlanValidationError } from './plan-validation-error.ts'
 
 const line = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })
 const reviewSchema = obj({
+  repairGroups: opt(arr(obj({
+    ids: arr(text, { minItems: 2, uniqueItems: true }),
+    rationale: text,
+    constraints: text,
+  }))),
   passed: bool(),
   summary: text,
   acceptanceCriteria: arr(
@@ -33,6 +38,7 @@ const reviewSchema = obj({
   findings: arr(
     obj({
       id: text,
+      reopenEvidence: opt(text),
       severity: oneOf(['blocker', 'major', 'minor', 'suggestion']),
       category: text,
       file: opt(text),
@@ -72,7 +78,7 @@ export function reviewContract(context: FindingReviewContext) {
     constrainedSampling: false,
     validate(value) {
       validateRanges(value.findings, 'findings')
-      validateReconciliation(context.findings, context, value, true)
+      validateReconciliation([...context.findings, ...(context.resolved ?? [])], context, value, true)
     },
   })
 }
@@ -91,7 +97,7 @@ export function evidenceContract(context: FindingReviewContext, ids: string[]) {
     validate(value) {
       validateRanges(value.result.findings, 'result.findings')
       validateBrowserInspection(value, ids)
-      validateReconciliation(context.findings, context, value.result, true)
+      validateReconciliation([...context.findings, ...(context.resolved ?? [])], context, value.result, true)
     },
   })
 }

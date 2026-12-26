@@ -20,6 +20,11 @@ async function fileDigest(file: string) {
   return hash.digest('hex')
 }
 
+function missingFile(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== 'ENOENT') throw error
+  return undefined
+}
+
 // Include ignored deliverables and untracked files. Run output changes on every write.
 export async function verificationInputs(
   cycle: VerificationCycle,
@@ -55,8 +60,8 @@ export async function verificationInputs(
       if (entry.isDirectory()) {
         for (const name of ['.package-lock.json', '.modules.yaml']) {
           const lock = path.join(file, name)
-          if (await fs.stat(lock, { throwIfNoEntry: false }))
-            files.update(await fileDigest(lock))
+          const hash = await fileDigest(lock).catch(missingFile)
+          if (hash !== undefined) files.update(hash)
         }
       }
     }
@@ -77,6 +82,7 @@ export async function verificationInputs(
     cycle.candidateRevision,
     cycle.kind,
     cycle.target,
+    ...(cycle.additionalTargets ? [cycle.additionalTargets] : []),
     cycle.repairInvocationId,
     cycle.humanPasses,
     approved,
@@ -103,6 +109,7 @@ function stageDigest(
     cycle.candidateRevision,
     cycle.kind,
     cycle.target,
+    ...(cycle.additionalTargets ? [cycle.additionalTargets] : []),
     cycle.repairInvocationId,
     cycle.humanPasses,
     stages,
@@ -143,7 +150,11 @@ export async function checkpointStage(
   for (const file of paths) {
     if (!Object.hasOwn(files, file)) files[file] = await fileDigest(file)
   }
-  const stages = [...checkpoint.stages, stage]
+  const stages = [...checkpoint.stages]
+  if (stage === 'semantic_review' && cycle.activity.evidence_review === 'fresh' &&
+      !stages.includes('evidence_review'))
+    stages.push('evidence_review')
+  stages.push(stage)
   cycle.checkpoint = {
     inputs: checkpoint.inputs,
     stages,
@@ -244,8 +255,8 @@ export async function validCheckpoint(
     }
   }
   for (const [file, hash] of Object.entries(artifacts)) {
-    const stat = await fs.lstat(file, { throwIfNoEntry: false })
-    if (!stat?.isFile() || (await fileDigest(file)) !== hash) {
+    const stat = await fs.lstat(file).catch(missingFile)
+    if (!stat?.isFile() || (await fileDigest(file).catch(missingFile)) !== hash) {
       previous.invalidated = 'Missing or changed verification artifact: ' + file
       return false
     }

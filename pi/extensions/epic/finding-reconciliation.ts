@@ -7,7 +7,9 @@ const nonEmpty = (value: unknown): value is string => typeof value === 'string' 
 const localId = (id: string) => /^new:[1-9]\d*$/.test(id)
 
 export function findingReviewContext(findings: RegisteredFinding[], targetId: string | undefined): FindingReviewContext {
-  return structuredClone({ findings: findings.filter(f => f.status === 'open'), targetId })
+  const resolved = findings.filter(f => f.status === 'resolved')
+  return structuredClone({ findings: findings.filter(f => f.status === 'open'), targetId,
+    ...(resolved.length ? { resolved } : {}) })
 }
 
 export function findingReviewInstructions(context: FindingReviewContext): string {
@@ -49,14 +51,32 @@ export function validateReconciliation(
       throw new Error(
         'Only open dispositions may supply existing finding feedback.'
       )
-    if (id === context.targetId && d.disposition === 'not_assessed')
+    if ((id === context.targetId || context.additionalTargets?.includes(id)) && d.disposition === 'not_assessed')
       throw new Error('Focused review must assess its semantic target.')
   }
   if (context.targetId && !open.has(context.targetId))
     throw new Error('Unknown semantic repair target.')
+  const resolved = new Set(context.resolved?.map(f => f.id))
+  if (context.resolved && JSON.stringify(context.resolved) !== JSON.stringify(registry.filter(f => f.status === 'resolved')))
+    throw new Error('Stale resolved finding context.')
+  const eligible = new Set(context.repairCandidates)
+  for (const finding of feedback.values()) {
+    if (finding.severity !== 'suggestion') eligible.add('review:' + finding.id)
+    if (resolved.has(finding.id)) {
+      if (!nonEmpty(finding.reopenEvidence))
+        throw new Error('Reopening requires changed inputs or new evidence.')
+    } else if (finding.reopenEvidence !== undefined)
+      throw new Error('Only resolved findings can be reopened.')
+  }
+  for (const group of result.repairGroups ?? []) {
+    if (!Array.isArray(group.ids) || group.ids.length < 2 ||
+        !nonEmpty(group.rationale) || !nonEmpty(group.constraints) ||
+        group.ids.some(id => !eligible.delete(id)))
+      throw new Error('Repair groups require distinct current actionable IDs, rationale and constraints.')
+  }
   for (const id of feedback.keys()) {
     if (
-      !open.has(id) &&
+      !open.has(id) && !resolved.has(id) &&
       (registry.some((f) => f.id === id) ||
         (allowLocalIds && !localId(id)) ||
         (!allowLocalIds && localId(id)))
@@ -98,7 +118,7 @@ export function reconcileFindings(
   const mapping = new Map<string, string>()
   const used = new Set(registry.map((f) => f.id))
   for (const id of feedback.keys()) {
-    if (open.has(id)) continue
+    if (open.has(id) || context.resolved?.some(f => f.id === id)) continue
     const assigned = allowLocalIds ? createFindingId() : id
     if (!nonEmpty(assigned) || localId(assigned) || used.has(assigned))
       throw new Error(
@@ -109,6 +129,9 @@ export function reconcileFindings(
   }
   const normalized: ReviewResult = {
     ...structuredClone(result),
+    ...(result.repairGroups && { repairGroups: result.repairGroups.map(group => ({
+      ...group, ids: group.ids.map(id => id.startsWith('review:') ? 'review:' + (mapping.get(id.slice(7)) ?? id.slice(7)) : id)
+    })) }),
     findings: result.findings.map(f => ({ ...structuredClone(f), id: mapping.get(f.id) ?? f.id })),
     reconciliation: result.reconciliation.map(d => ({ ...d, ...(d.canonicalId ? { canonicalId: mapping.get(d.canonicalId) ?? d.canonicalId } : {}) })),
   }
@@ -128,7 +151,12 @@ export function reconcileFindings(
     }
   }
   for (const finding of normalized.findings) {
-    if (!open.has(finding.id)) findings.push({ id: finding.id, feedback: finding, status: 'open', originatingReviewId: reviewId, latestReviewId: reviewId })
+    const previous = findings.find(f => f.id === finding.id)
+    if (previous?.status === 'resolved') {
+      previous.status = 'open'
+      previous.latestReviewId = reviewId
+      previous.feedback = finding
+    } else if (!open.has(finding.id)) findings.push({ id: finding.id, feedback: finding, status: 'open', originatingReviewId: reviewId, latestReviewId: reviewId })
   }
   // Keep aliases pointing directly to the surviving canonical finding when it is merged later.
   for (const entry of findings) {

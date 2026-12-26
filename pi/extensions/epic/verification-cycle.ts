@@ -1,3 +1,4 @@
+import { browserObligationIds, recordBrowserInspection, validateBrowserEvidenceAssessment } from './browser-evidence-review.ts'
 import { classifyEvidence } from './verification-outcomes.ts'
 import { checkpointStage } from './verification-checkpoint.ts'
 import { independentFindings } from './source-findings.ts'
@@ -26,7 +27,7 @@ import type { VerificationStore } from './verification-store.ts'
 import { validateAcceptanceEvidence } from './acceptance-validation.ts'
 import { collectObservations } from './verification-observations.ts'
 import { persistImmutableJsonArtifact } from './persistence.ts'
-import { hasBlockedPrerequisites } from './verification-schedule.ts'
+import { cycleWork, hasBlockedPrerequisites } from './verification-schedule.ts'
 import { obligationProblems } from './verification-problems.ts'
 
 export async function executeVerificationCycle(
@@ -125,9 +126,6 @@ export async function executeVerificationCycle(
         if (cycle[suite]) activity[suite] = 'fresh'
         await store.write(record)
       }
-      // Repair a failed stage before spending allowance on later stages.
-      // A failed prerequisite gates acceptance execution.
-      if (!cycle[suite]?.passed) break verificationStages
     }
     if (activity.observations !== 'reused') {
       activity.observations = 'interrupted'
@@ -177,16 +175,20 @@ export async function executeVerificationCycle(
       )
       await checkpoint('validation')
     }
+    // Review needs the complete suite results. Keep independent observations for resume.
+    if (hasBlockedPrerequisites(cycle)) break verificationStages
+    const semanticTargets = [cycle.target, ...(cycle.additionalTargets ?? [])]
+      .flatMap(item => item?.kind === 'semantic' ? [item.id.slice('review:'.length)] : [])
+    const semanticReview = cycle.kind !== 'targeted' || semanticTargets.length > 0 ||
+      scopes.length > 0 || !!cycle.additionalTargets?.length
     if (
       activity.evidence_review !== 'reused' &&
-      cycle.kind === 'targeted' &&
+      !semanticReview &&
       cycle.target?.kind === 'criterion' &&
       cycle.evidence.some((e) => e.method === 'agent_browser' && e.conclusion)
     ) {
       activity.evidence_review = 'interrupted'
-      const obligationIds = cycle.evidence
-        .filter((e) => e.method === 'agent_browser' && e.conclusion)
-        .map((e) => e.obligationId)
+      const obligationIds = browserObligationIds(cycle)
       try {
         const context = findingReviewContext(record.findings, undefined)
         const reviewed = await retry(() =>
@@ -203,21 +205,7 @@ export async function executeVerificationCycle(
           context,
           'evidence'
         )
-        cycle.evidenceReviews.push({
-          identity,
-          obligationIds: reviewed.inspectedObligationIds,
-          result: accepted,
-          limitations: reviewed.limitations,
-        })
-        const missing = obligationIds.filter(
-          (id) => !reviewed.inspectedObligationIds.includes(id)
-        )
-        if (missing.length || reviewed.limitations.length)
-          cycle.problems.push({
-            stage: 'evidence_review',
-            obligationIds: missing.length ? missing : obligationIds,
-            message: `Browser evidence review incomplete: ${reviewed.limitations.join('; ') || `uninspected obligations ${missing.join(', ')}`}`,
-          })
+        recordBrowserInspection(cycle, reviewed, accepted)
         if (state.lastReviewResultPath)
           cycle.artifacts.push(state.lastReviewResultPath)
         await checkpoint('evidence_review')
@@ -232,21 +220,16 @@ export async function executeVerificationCycle(
     if (activity.evidence_review === 'interrupted') break verificationStages
     if (
       activity.semantic_review !== 'reused' &&
-      (cycle.kind !== 'targeted' ||
-        cycle.target?.kind === 'semantic' ||
-        scopes.length)
+      semanticReview
     )
       try {
         activity.semantic_review = 'interrupted'
         operation.remainingMs()
         if (scopes.length && !snapshot)
           snapshot = await collectProjectChanges(state)
-        const context = findingReviewContext(
-          record.findings,
-          cycle.target?.kind === 'semantic'
-            ? cycle.target.id.slice('review:'.length)
-            : undefined
-        )
+        const context = findingReviewContext(record.findings, semanticTargets[0])
+        if (semanticTargets.length > 1) context.additionalTargets = semanticTargets.slice(1)
+        context.repairCandidates = cycleWork(cycle, plan).filter(item => item.action === 'repair').map(item => item.id)
         const reviewed = await retry(() =>
           dependencies.review(
             state,
@@ -256,6 +239,9 @@ export async function executeVerificationCycle(
           )
         )
         state = reviewed.state
+        const inspection = cycle.kind === 'targeted' && browserObligationIds(cycle).length
+          ? validateBrowserEvidenceAssessment(reviewed, cycle)
+          : undefined
         cycle.review = await acceptReview(
           independentFindings(reviewed.result, cycle.evidence),
           context,
@@ -290,6 +276,10 @@ export async function executeVerificationCycle(
         }
         if (state.lastReviewResultPath)
           cycle.artifacts.push(state.lastReviewResultPath)
+        if (inspection) {
+          recordBrowserInspection(cycle, inspection, cycle.review)
+          activity.evidence_review = 'fresh'
+        }
         await checkpoint('semantic_review')
       } catch (error) {
         cycle.problems.push({

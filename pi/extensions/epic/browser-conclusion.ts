@@ -1,3 +1,4 @@
+import { assertViewportPass } from './viewport-bounds.ts'
 import { assertConclusionObservations } from './browser-conclusion-review.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -145,6 +146,8 @@ export async function concludeBrowserProbe(input: {
         'Motion conclusions require temporalComparison and at least two timed observations/images from the same probe.'
       )
   }
+  if (c.outcome === 'pass' && input.obligation.viewportBounds)
+    assertViewportPass(input.obligation.viewportBounds, current, c)
   assertConclusionObservations(c, cited)
   const conclusion = {
     ...c,

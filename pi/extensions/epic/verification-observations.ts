@@ -61,6 +61,8 @@ export async function collectObservations(
     (o) => o.method !== 'agent_browser' && o.method !== 'source_review'
   )
   const browserRequired =
+    cycle.target?.kind === 'smoke' ||
+    cycle.additionalTargets?.some(item => item.kind === 'smoke') ||
     state.tasks?.[state.currentTaskIndex]?.requiredChecks.includes(
       'browser-smoke'
     ) === true ||

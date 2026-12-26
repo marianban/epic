@@ -9,6 +9,7 @@ export interface ProbeObservation {
   id: string
   stepIndex: number
   timestamp: number
+  viewport?: { width: number; height: number }
   kind: 'observation' | 'assertion' | 'fixture'
   value: unknown
   passed?: boolean

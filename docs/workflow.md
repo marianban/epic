@@ -149,11 +149,13 @@ The read-only Verification Plan Reviewer inspects each locally valid candidate a
 - If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria and any pending review feedback. By default, `maxAcceptancePlanRetries` allows **2 retries** for empty sessions across the batch. Setting it to `0` disables these retries. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
 
+For browser obligations the planner and plan reviewer establish readiness, evidence sources, measurement conditions and relevant architecture before implementation. Distinguish backing and rendered dimensions, parent and page centering, and check pointer mapping after coordinate changes. For viewport containment, `agent_browser` supports `viewportBounds` with viewport sizes, readiness, stabilization, an observation window in milliseconds, pixel tolerance and an explicit temporary overflow rule. The verifier cites immediate and settled `overflowPx` observations from the same resize. The runtime checks the actual viewport dimensions at each measurement. A later pass must retain earlier measurements. Forbidden transient overflow blocks a pass even when the settled layout fits.
+
 The extension saves the validated plan before the sandboxed Implementer makes changes. For both initial work and repairs, the Implementer finishes by calling `submit_implementation` with a summary and the checks run. Browser-smoke tasks also require a development server launch specification. The tool reports validation errors in the same session. Only a successful, locally validated submission completes this step.
 
 ## 3. Verify and repair
 
-The initial pass builds the [repair queue](#31-process-repair-queue). A failed prerequisite blocks later checks, while a failed criterion still lets the extension collect evidence for the others.
+The initial pass builds the [repair queue](#31-process-repair-queue). Independent checks continue after failures. A missing suite result, timeout or unavailable executable pauses review after independent evidence collection.
 
 ```mermaid
 flowchart TD
@@ -166,22 +168,21 @@ flowchart TD
     Resume -->|Evidence validated| Review
     Resume -->|Review complete| Aggregate
     Resume -->|Only fast checks complete| Full
-    Fast{"Fast checks pass?"} -->|Yes| Full{"Full checks pass?"}
-    Full -->|Yes| Browser{"Browser required?"}
-    Browser -->|Yes| Ready{"Server and browser ready and smoke checks pass?"}
-    Browser -->|No| Evidence["Collect project changes, Node or shell results and browser evidence"]
-    Ready -->|Yes| Evidence
+    Fast["Run fast checks"] --> Full["Run full checks"]
+    Full --> Browser{"Browser required?"}
+    Browser -->|Yes| Ready["Record readiness, smoke results and errors"]
+    Browser -->|No| Evidence["Collect independent evidence"]
+    Ready --> Evidence
     Evidence --> Source["Review selected source questions in one read-only invocation when due"]
-    Source --> Review["Review implementation, change scope and raw evidence independently"]
+    Source --> Complete{"Required suites executed?"}
+    Complete -->|No| Results
+    Complete -->|Yes| Review["Review implementation, change scope and raw evidence independently"]
     Review --> Aggregate["Aggregate independent verdicts and evidence"]
     Aggregate --> Queue[["3.1 Process repair queue"]]
-    Fast -->|No| Queue
-    Full -->|No| Queue
-    Ready -->|Application failure| Queue
     Queue --> Results[["4. Review the results"]]
 ```
 
-1. **Run required checks.** Fast checks run before full checks. A failed suite blocks later stages. Deferred checks run at the end of the epic.
+1. **Run required checks.** Fast checks run before full checks. A failed check remains blocking for acceptance while other checks run. Deferred checks run at the end of the epic.
 2. **Check browser readiness.** When `browser-smoke` or a browser scenario requires it, the extension starts the declared development server and browser, checks readiness and runtime errors, then closes both after browser verification.
 3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It collects [project changes](#project-changes) and runs typed checks, scripted browser scenarios and independent browser probes. The Reviewer then answers [source questions](#source-review) separately. Human-only obligations wait for your review.
 4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The Reviewer calls `submit_review` for semantic review or `submit_browser_evidence_review` for replacement evidence. Each invocation exposes only its own submission tool and allows two corrections. The reviewer can report incomplete inspection and limitations. The extension combines open findings, required checks and criterion results into a work queue.
@@ -196,10 +197,9 @@ flowchart TD
     Queue -->|Failure on an older revision| Recheck["Recheck the criterion on current code"]
     Queue -->|Retryable evidence gap| Recheck
     Recheck --> Update["Update evidence, findings and queue"]
-    Queue -->|Current failure or open defect| Repair["Repair one item"]
+    Queue -->|Current failure or open defect| Repair["Repair a reviewed group or a single item"]
     Repair --> Checks["Repeat required checks and applicable smoke"]
-    Checks -->|Prerequisites pass| Target["Verify the repair and review new evidence"]
-    Checks -->|Check fails| Update
+    Checks --> Target["Verify each item independently and review new evidence"]
     Target -->|Disputed command still fails and correction available| Correct["Planner corrects the command and the extension reruns it"]
     Correct --> Update
     Target -->|Other results| Update
@@ -210,11 +210,13 @@ flowchart TD
     Pending -->|No| Results[["4. Review the results"]]
 ```
 
+- **Grouping** uses the independent Reviewer’s `repairGroups` for compatible first attempts on the reviewed candidate. Include the IDs, rationale and constraints. The extension keeps retries, dismissed items and exhausted items out of groups. Separate conflicting changes, risky work and uncertain diagnoses. For a group, one Reviewer checks the code and browser evidence together, including original architectural constraints and regressions. Each item retains its own result. If a member is dismissed during an interruption, Continue splits the group and rechecks eligibility before assigning further work.
+- **Repeated failures** carry prior changes, expected and actual results, evidence references and remaining attempts. The second attempt must explain the failure and identify new evidence. The third investigates source, contracts and runtime behavior. Unchanged failures after three attempts go to human review for independent diagnosis. Repeated disagreements require reconciliation against the approved conditions.
 - **Current failures** include observed contradictions even when the cause is uncertain. Failed prerequisites take priority. The Implementer investigates the application and the probe, identifies a concrete defect before editing code and supplies evidence for any infrastructure diagnosis.
 - **Suspected faulty commands** can be reported through `submit_implementation` during a criterion repair. Set `suspectedFaultyProbe` to an object with the failed command’s `obligationId` and nonempty `evidence` describing the faulty assertion, independent check and observed result. The tool offers only eligible IDs. If the command still fails on recheck, the Verification Planner receives the evidence and original expectation before another application repair is considered. The investigation counts as one repair. The report alone cannot pass the criterion.
 - **Earlier failures** need fresh evidence after another repair. The extension rechecks every obligation for that criterion before charging a repair. A pass removes the item. A fresh contradiction supplies new repair feedback.
-- **Missing or inconclusive evidence** gets one targeted check per round when eligible. Persistent gaps go to human review. An exhausted [command correction](#acceptance-commands) cannot trigger another planner invocation. Later verification passes can still measure the result. New browser conclusions require independent evidence review.
-- **Review findings** keep stable IDs. Reviewers can update, resolve or merge duplicates and leave unrelated findings unassessed. A focused review must assess its target. Only distinct open defects get repair items. Invalid reviews pause verification and preserve open findings.
+- **Missing or inconclusive evidence** gets one targeted check per round when eligible. Persistent gaps go to human review. An exhausted [command correction](#acceptance-commands) cannot trigger another planner invocation. Later verification passes can still measure the result. New browser conclusions require independent evidence review. When a targeted review also covers code, the Reviewer submits both assessments through `submit_browser_evidence_review`. Missing inspections and limitations require manual confirmation.
+- **Review findings** keep stable IDs. Reviewers can update, resolve or merge duplicates and leave unrelated findings unassessed. A focused review must assess all its targets. Reopen a resolved ID only with changed inputs or new evidence in `reopenEvidence`. Only distinct open defects get repair items. Invalid reviews pause verification and preserve open findings.
 
 Each repair makes a **full task pass** mandatory. Once eligible work runs out, that pass repeats required checks, automated acceptance steps and independent review. It skips individual acceptance steps marked **Pass** in failure review on the same task revision and plan. The report credits those steps as human passes. Other steps under the same criterion still run. A new repair, plan change or explicit revalidation requires fresh evidence. Completing it clears the requirement. A regression can trigger another repair and full pass. The final pass does not start another round of evidence-only retries. A task with no repairs can go straight from initial verification to results review.
 
@@ -226,9 +228,9 @@ Each repair makes a **full task pass** mandatory. Once eligible work runs out, t
 | `maxTaskInfrastructureRetries` | 1 | Entire task |
 | `taskVerificationTimeoutMs` | 1,800,000 (30 minutes) | Entire task, including the final task pass |
 
-Each repair invocation uses one attempt. Verification alone costs no repair attempts. All obligations for a criterion share its allowance. Usage survives regressions, full passes and resume. Grouped human repair requests have their own tracked item.
+One grouped invocation uses one attempt per included item. Verification alone costs no repair attempts. All obligations for a criterion share its allowance. Usage survives regressions, full passes and resume. Grouped human repair requests have their own tracked item.
 
-Exhausted items remain unresolved while other eligible work continues. An exhausted required check also defers any verification-only criteria it blocks. A full pass or explicit resume can recheck them once prerequisites permit. A deadline, cancellation or infrastructure problem can send an incomplete report to human review.
+Exhausted items remain unresolved while other eligible work continues. Independent criteria still receive their own results. A deadline, cancellation or infrastructure problem can send an incomplete report to human review.
 
 The extension checkpoints passed check suites, smoke, scripted checks, browser observations, validated evidence, independent reviews and aggregation. Continue validates the task, plan, candidate files, runtime settings and artifact digests before reusing completed stages of the interrupted pass. Changed inputs or missing evidence start a fresh pass. A browser crash uses the shared infrastructure allowance to reopen the scope. The ledger retains diagnostics and charged attempts. Reports show fresh, reused, skipped and interrupted stages and explain differences between reviewer assessments and measured criterion results. A positive review alone cannot satisfy a missing obligation.
 

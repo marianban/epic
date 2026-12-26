@@ -357,6 +357,7 @@ export interface FindingDisposition {
 }
 
 export interface ReviewResult {
+  repairGroups?: { ids: string[]; rationale: string; constraints: string }[]
   reconciliation: FindingDisposition[]
   passed: boolean
   summary: string
@@ -367,6 +368,7 @@ export interface ReviewResult {
   }[]
   findings: {
     id: string
+    reopenEvidence?: string
     severity: 'blocker' | 'major' | 'minor' | 'suggestion'
     category: string
     file?: string

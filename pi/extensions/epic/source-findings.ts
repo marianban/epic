@@ -27,6 +27,12 @@ export function independentFindings(
   return {
     ...result,
     findings,
+    ...(result.repairGroups && {
+      repairGroups: result.repairGroups.map(group => ({
+        ...group,
+        ids: group.ids.filter(id => !id.startsWith('review:') || findings.some(f => 'review:' + f.id === id)),
+      })).filter(group => group.ids.length > 1),
+    }),
     passed: findings.every((f) => f.severity === 'suggestion'),
   }
 }

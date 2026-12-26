@@ -8,23 +8,14 @@ import type {
 
 export function hasBlockedPrerequisites(cycle: VerificationCycle): boolean {
   for (const suite of [cycle.fast, cycle.full]) {
-    if (!suite) return true
-    if (
-      !suite.passed &&
-      (suite.checks.some(
-        (c) => c.required && !c.passed && [124, 127].includes(c.exitCode)
-      ) ||
-        !suite.checks.some((c) => c.required && !c.passed))
-    )
-      return true
-    // A confirmed failure intentionally gates the subsequent suite.
-    if (!suite.passed) return false
+    if (!suite || (!suite.passed && !suite.checks.some(c => c.required && !c.passed)) ||
+      suite.checks.some(c => c.required && !c.passed && [124, 127].includes(c.exitCode))) return true
   }
   return false
 }
 
 /** Queue progress is provisional; only a full cycle establishes acceptance. */
-function cycleWork(
+export function cycleWork(
   cycle: VerificationCycle,
   plan: VerificationPlan
 ): VerificationWorkItem[] {
@@ -51,8 +42,6 @@ function cycleWork(
       action: 'repair',
       feedback: JSON.stringify(cycle.smoke),
     })
-  // Do not manufacture missing acceptance results when a prerequisite blocked execution.
-  if (!cycle.fast?.passed || !cycle.full?.passed) return work
   for (const criterion of plan.criteria) {
     const obligations = plan.obligations.filter(
       (o) => o.criterionId === criterion.id && o.method !== 'human_only'
@@ -80,7 +69,13 @@ function cycleWork(
         }),
       })
   }
-  return work
+  const unique = new Map<string, VerificationWorkItem>()
+  for (const item of work) {
+    const prior = unique.get(item.id)
+    if (prior) prior.feedback += '\n' + item.feedback
+    else unique.set(item.id, item)
+  }
+  return [...unique.values()]
 }
 
 /** Recheck outstanding failures after any other repair, including across resume.
@@ -106,13 +101,15 @@ export function refreshQueuedCriteria(record: TaskVerificationRecord): void {
 
 export function selectedPlan(
   plan: VerificationPlan,
-  item: VerificationWorkItem
+  item: VerificationWorkItem,
+  additional?: VerificationWorkItem[]
 ): VerificationPlan {
+  const ids = new Set([item, ...(additional ?? [])].map(i => i.criterionId))
   return {
     ...plan,
-    criteria: plan.criteria.filter((c) => c.id === item.criterionId),
+    criteria: plan.criteria.filter((c) => ids.has(c.id)),
     obligations: plan.obligations.filter(
-      (o) => o.criterionId === item.criterionId
+      (o) => ids.has(o.criterionId)
     ),
   }
 }
@@ -122,13 +119,8 @@ export function deferExhaustedRepair(record: TaskVerificationRecord, target: Ver
   if (schedule.queue[0]?.id !== target.id || target.action !== 'repair')
     throw new Error('Exhausted repair does not match the persisted queue.')
   schedule.queue.shift()
-  const blocked = target.kind === 'check'
-    ? schedule.queue.filter(item => item.kind === 'criterion' && item.action === 'verify')
-    : []
-  const deferred = new Map([target, ...blocked].map(item => [item.id, item]))
-  schedule.queue = schedule.queue.filter(item => !deferred.has(item.id))
-  schedule.deferred = schedule.deferred.filter(item => !deferred.has(item.id))
-  schedule.deferred.push(...deferred.values())
+  schedule.deferred = schedule.deferred.filter(item => item.id !== target.id)
+  schedule.deferred.push(target)
   schedule.phase = schedule.queue.length ? 'targeted' : schedule.finalRequired ? 'final_full' : 'done'
 }
 
@@ -158,14 +150,10 @@ export function processVerificationCycle(
       throw new Error(
         'Targeted verification does not match the persisted queue.'
       )
-    if (target.kind !== 'semantic') schedule.queue.shift()
-    if (
-      (!cycle.fast?.passed || !cycle.full?.passed) &&
-      target.kind === 'criterion'
-    ) {
-      // The criterion was never reached. Repair the prerequisite, then verify the existing fix.
-      schedule.queue.unshift({ ...target, action: 'verify' })
-    }
+    const assessed = new Set([target, ...(cycle.additionalTargets ?? [])].map(item => item.id))
+    // Required checks run on every revision. Replace their stale results too.
+    schedule.queue = schedule.queue.filter(item => (item.kind === 'semantic' || !assessed.has(item.id)) &&
+      item.kind !== 'check' && !(item.kind === 'smoke' && cycle.smoke))
     const remaining = work.filter(
       (w) => !schedule.queue.some((q) => q.id === w.id)
     )

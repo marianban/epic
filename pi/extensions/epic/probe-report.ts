@@ -28,29 +28,31 @@ export function reportableCommands({
 }: NonNullable<VerificationOperation['repair']>): string[] {
   const { plan, schedule } = record
   const target = schedule.queue[0]
-  if (
-    !plan ||
-    schedule.repairInvocationId !== invocationId ||
-    target?.kind !== 'criterion'
-  )
+  if (!plan || schedule.repairInvocationId !== invocationId || !target)
     return []
-  const last = [...record.cycles]
-    .reverse()
-    .find(
-      (c) =>
-        c.completed &&
-        !c.invalidated &&
-        c.plan?.version === plan.version &&
-        c.plan.criterionVersion === plan.criterionVersion &&
-        c.evidence.some((e) => e.criterionId === target.id)
-    )
+  const targets = new Set([
+    target.id,
+    ...(record.invocations.find((i) => i.id === invocationId)
+      ?.additionalRepairIds ?? []),
+  ])
+  const latest = (id: string) =>
+    [...record.cycles]
+      .reverse()
+      .find(
+        (c) =>
+          c.completed &&
+          !c.invalidated &&
+          c.plan?.version === plan.version &&
+          c.plan.criterionVersion === plan.criterionVersion &&
+          c.evidence.some((e) => e.criterionId === id)
+      )
   return plan.obligations
     .filter(
       (o) =>
-        o.criterionId === target.id &&
+        targets.has(o.criterionId) &&
         o.execution &&
         !o.steps &&
-        last?.evidence.some(
+        latest(o.criterionId)?.evidence.some(
           (e) => e.obligationId === o.id && e.outcome === 'fail'
         ) &&
         !priorCorrection(record, plan, o.id)

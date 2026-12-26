@@ -119,17 +119,19 @@ export class BrowserExecution {
   }
   private readonly abort = () => {
     this.stopServer()
-    void this.browser.close().catch((error) => {
+    this.abortCleanup = this.browser.close().catch((error) => {
       this.cleanupError =
         error instanceof Error ? error : new Error(String(error))
     })
   }
   crashed = false
+  private abortCleanup?: Promise<void>
   private cleanupError?: Error
   async close(): Promise<void> {
     this.input.operation.signal.removeEventListener('abort', this.abort)
     try {
-      await this.browser.close()
+      if (this.abortCleanup) await this.abortCleanup
+      else await this.browser.close()
       if (this.cleanupError) throw this.cleanupError
     } finally {
       this.stopServer()
@@ -225,6 +227,10 @@ export class BrowserExecution {
   }
   probe(obligation: VerificationObligation, steps: BrowserStep[], invocationId: string, limits: BrowserProbeLimits) {
     return runBrowserProbe({ browser: this.browser, execution: this.input, obligation, steps, invocationId, limits,
+      awaitCancellation: async () => {
+        if (!this.abortCleanup) throw new Error('Missing browser cancellation.')
+        await this.abortCleanup
+      },
       ready: (page) => this.ready(page), monitor: (page, errors) => this.monitor(page, errors) })
   }
   async scenario(

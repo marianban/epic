@@ -11,7 +11,7 @@ import type { PlanValidationIssue } from './plan-validation-error.ts'
 const fields: Record<VerificationMethod, string[]> = {
   automated: ['execution', 'steps'],
   static: ['execution'],
-  agent_browser: ['steps'],
+  agent_browser: ['steps', 'viewportBounds'],
   source_review: ['question', 'pathHints'],
   human_only: ['reason'],
   project_changes: ['changeCheck', 'paths'],

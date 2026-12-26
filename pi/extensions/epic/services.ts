@@ -22,6 +22,7 @@ import { finalizeReviewReport } from './verification-report.ts'
 import { runTaskVerification } from './verification-runner.ts'
 import { browserVerificationPrompt } from './browser-verification-prompt.ts'
 import {
+  type SemanticAssessment,
   browserObligationIds,
   browserEvidenceReviewInstructions,
   validateBrowserEvidenceAssessment,
@@ -95,7 +96,6 @@ import type {
   CheckSuiteResult,
   BrowserSmokeResult,
   DevServerDiagnostics,
-  ReviewResult,
   ScoutReport,
   EpicClock,
   EpicDomainState,
@@ -164,7 +164,7 @@ export interface EpicServices {
     findingContext: FindingReviewContext,
     operation?: VerificationOperation,
     cycle?: VerificationCycle
-  ): Promise<{ state: EpicDomainState; result: ReviewResult }>
+  ): Promise<{ state: EpicDomainState } & SemanticAssessment>
   reviseTask(state: EpicDomainState): Promise<EpicDomainState>
   checkpointTask(state: EpicDomainState): Promise<EpicDomainState>
   recordRecovery(
@@ -1179,6 +1179,7 @@ export function createEpicServices(
       )
       const changedPaths = taskChanges.changes.map((change) => change.path)
       const artifact = await fs.readFile(currentTaskArtifactPath(state), 'utf8')
+      const browserIds = cycle?.kind === 'targeted' ? browserObligationIds(cycle) : []
       const run = await runRole(
         state,
         'reviewer',
@@ -1208,14 +1209,25 @@ export function createEpicServices(
           ) +
           '\n\n' +
           findingReviewInstructions(findingContext) +
+          (browserIds.length
+            ? '\nInclude this semantic review as result in submit_browser_evidence_review. List only independently inspected obligations in inspectedObligationIds and record missing images, unsupported conclusions and incomplete inspections in limitations. Inspect ' + browserIds.join(', ')
+            : '') +
           '\nSource review contradictions already enter criterion repair. Do not duplicate those defects as new findings. Still report unrelated defects and reconcile existing findings.',
         'semantic review',
         state.tasks?.[state.currentTaskIndex]?.id,
-        { operation, submission: { kind: 'review', context: findingContext } }
+        {
+          operation,
+          submission: browserIds.length
+            ? { kind: 'browser_evidence_review', context: findingContext, ids: browserIds }
+            : { kind: 'review', context: findingContext },
+        }
       )
       if (run.exitCode !== 0)
         throw new Error(`Reviewer failed: ${agentFailure(run)}`)
-      const parsed = submitted(run, 'review')
+      const assessment = cycle && browserIds.length
+        ? validateBrowserEvidenceAssessment(submitted(run, 'browser_evidence_review'), cycle)
+        : undefined
+      const parsed = assessment ? assessment.result : submitted(run, 'review')
       const task = state.tasks?.[state.currentTaskIndex]
       if (task === undefined)
         throw new Error('Cannot review without a current task.')
@@ -1242,7 +1254,7 @@ export function createEpicServices(
           criteriaTotal: task.acceptanceCriteria.length,
         }
       )
-      return { state: next, result }
+      return { state: next, ...(assessment ?? { result }) }
     },
     async reviseTask(state) {
       const file = currentTaskArtifactPath(state)

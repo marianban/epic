@@ -4,7 +4,7 @@ import type { ImplementationNote, TaskVerificationRecord, VerificationCycle } fr
 
 const instructions = {
   implementer: 'Check previous approaches and resolution reasons before editing. Avoid repeating a failed approach or reversing a verified fix without fresh evidence. Stay within the requested repair.',
-  reviewer: 'Check independently for regressions. Reconcile only the supplied open findings. Historical IDs and dispositions are for context only.',
+  reviewer: 'Check independently for regressions. Reconcile supplied open findings. Reopen resolved IDs only with new evidence. Compare the current diff with the latest reviewed diff artifact.',
   verifier: 'Use previous observations to choose reproduction steps. Measure the current application independently and cite only evidence from this invocation.',
 }
 
@@ -89,7 +89,7 @@ export function taskHistory(record: TaskVerificationRecord, role: Role): string 
   for (let n = 0; n <= revision; n++) {
     const repair = repairs[n - 1]
     const note = repair ? repair.implementation : record.initialImplementation
-    const prefix = 'Revision ' + n + ' · ' + (repair ? repair.repairItemId : 'initial implementation')
+    const prefix = 'Revision ' + n + ' · ' + (repair ? [repair.repairItemId, ...(repair.additionalRepairIds ?? [])].join(', ') : 'initial implementation')
     const lines: string[] = []
     if (repair && !repair.completed) lines.push('Interrupted repair. Changes unconfirmed.')
     if (note) {
@@ -98,13 +98,15 @@ export function taskHistory(record: TaskVerificationRecord, role: Role): string 
     }
     for (const cycle of record.cycles) {
       if (cycle.candidateRevision !== n || !cycle.completed || cycle.invalidated) continue
+      if (role === 'reviewer' && cycle.review && cycle.state.lastDiffPath)
+        lines.push('Reviewed diff artifact ' + cycle.state.lastDiffPath)
       lines.push(...observations(cycle, role))
       if (role !== 'verifier') lines.push(...reviewLines(record, cycle))
     }
     if (lines.length) {
       // Keep each revision labelled even when a large review exceeds its share.
       const details = lines.map(line => '- ' + excerpt(line, 720)).join('\n')
-      const relevant = !!targetId && repair?.repairItemId === targetId
+      const relevant = !!targetId && (repair?.repairItemId === targetId || !!repair?.additionalRepairIds?.includes(targetId))
       const limit = n >= revision - 1 ? 3000 : relevant ? 700 : 400
       const half = limit / 2
       const bounded = details.length > limit ? details.slice(0, half) + '\n…\n' + details.slice(-half) : details

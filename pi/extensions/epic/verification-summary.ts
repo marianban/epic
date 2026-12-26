@@ -57,6 +57,8 @@ export function summarizeVerificationCycle(cycle: VerificationCycle) {
     identity: cycle.identity,
     attempt: cycle.attempt,
     kind: cycle.kind,
+    additionalTargets: cycle.additionalTargets,
+    approvedObligations: cycle.plan?.obligations,
     target: cycle.target,
     candidateRevision: cycle.candidateRevision,
     scopeChecks: cycle.plan?.obligations.filter(o => o.changeCheck === 'scope'),

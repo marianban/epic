@@ -84,6 +84,13 @@ export class VerificationStore {
     if(value.report?.cycle) validateCycleChecks(value.report.cycle)
     for (const cycle of value.cycles) {
       validateCycleChecks(cycle)
+      if (cycle.additionalTargets !== undefined) {
+        const invocation = value.invocations.find(i => i.id === cycle.repairInvocationId)
+        if (!Array.isArray(cycle.additionalTargets) || !cycle.additionalTargets.length ||
+          !invocation || cycle.target?.id !== invocation.repairItemId ||
+          JSON.stringify(cycle.additionalTargets.map(item => item.id)) !== JSON.stringify(invocation.additionalRepairIds))
+          throw new Error('Invalid persisted group verification targets.')
+      }
       if (cycle.review) validateReviewResult(cycle.review)
       if (!['initial_full', 'targeted', 'final_full'].includes(cycle.kind) ||
           typeof cycle.completed !== 'boolean' || !Number.isSafeInteger(cycle.candidateRevision) || cycle.candidateRevision < 0 ||
@@ -144,6 +151,13 @@ export class VerificationStore {
         ? typeof invocation.repairItemId !== 'string' || !invocation.repairItemId.trim()
         : invocation.repairItemId !== undefined)
         throw new Error('Invalid persisted repair item identity.')
+      if (invocation.additionalRepairIds !== undefined) {
+        const extra = invocation.additionalRepairIds
+        if (invocation.kind !== 'repair' || !Array.isArray(extra) || !extra.length ||
+          extra.some(id => typeof id !== 'string' || !id.trim()) ||
+          new Set([invocation.repairItemId, ...extra]).size !== extra.length + 1)
+          throw new Error('Invalid persisted repair group.')
+      }
       if (invocation.implementation !== undefined) {
         if (invocation.kind !== 'repair') throw new Error('Unexpected infrastructure implementation history.')
         implementationNote(invocation.implementation)
@@ -223,14 +237,18 @@ export class VerificationStore {
     kind: 'repair' | 'infrastructure',
     reason: string,
     repairItemId: string | undefined,
-    humanRequest?: HumanRepairRequest
+    humanRequest?: HumanRepairRequest,
+    additionalRepairIds?: string[]
   ): Promise<string> {
     if (kind === 'repair') {
       if (!repairItemId?.trim()) throw new Error('Repair requires a work item identity.')
-      if (!canRepairItem(record, repairItemId))
-        throw new Error(`Repair allowance exhausted for ${repairItemId}.`)
+      const members = [repairItemId, ...(additionalRepairIds ?? [])]
+      if (new Set(members).size !== members.length) throw new Error('Duplicate repair group member.')
+      for (const member of members)
+        if (!member.trim() || !canRepairItem(record, member))
+          throw new Error(`Repair allowance exhausted for ${member}.`)
     } else {
-      if (repairItemId !== undefined) throw new Error('Infrastructure retries cannot charge a repair item.')
+      if (repairItemId !== undefined || additionalRepairIds) throw new Error('Infrastructure retries cannot charge a repair item.')
       if (record.invocations.filter(i => i.kind === kind).length >= record.infrastructureLimit)
         throw new Error('infrastructure allowance exhausted.')
     }
@@ -243,6 +261,7 @@ export class VerificationStore {
       reason,
       at: this.clock.nowMs(),
       completed: false,
+      ...(additionalRepairIds?.length ? { additionalRepairIds } : {}),
       repairItemId,
     })
     if (humanRequest) humanRequest.invocationId = id

@@ -301,7 +301,7 @@ test('repair is charged before invocation, targets the criterion, then runs a fi
 
 for (const failedSuite of ['fast', 'full'] as const) {
   for (const repairs of [0, 1]) {
-    test(`${failedSuite} failure gates later stages with ${repairs} repair allowance`, async (t) => {
+    test(`${failedSuite} failure preserves independent checks and review with ${repairs} repair allowance`, async (t) => {
       const f = await fixture(t, repairs)
       const name = failedSuite === 'fast' ? 'lint' : 'build'
       const task = f.state.tasks?.[0]
@@ -336,15 +336,15 @@ for (const failedSuite of ['fast', 'full'] as const) {
         const record = await f.store.read()
         const cycle = record.cycles.at(-1)
         assert.ok(cycle)
-        assert.equal(cycle.review, undefined)
+        assert.equal(cycle.review?.passed, true)
         assert.equal(cycle.smoke, undefined)
-        assert.deepEqual(cycle.evidence, [])
-        if (failedSuite === 'fast') assert.equal(cycle.full, undefined)
+        assert.equal(cycle.evidence[0].outcome, 'pass')
+        assert.ok(cycle.full)
         return repair(state, feedback, operation)
       }
       const state = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
       const record = await f.store.read()
-      const firstStages = failedSuite === 'fast' ? ['fast'] : ['fast', 'full']
+      const firstStages = ['fast', 'full', 'review']
       assert.deepEqual(f.calls, repairs
         ? [...firstStages, 'repair', 'fast', 'full', 'fast', 'full', 'review']
         : firstStages)
@@ -424,7 +424,7 @@ test('one shared infrastructure retry does not edit the application', async (t) 
     f.dependencies
   )
   const record = await f.store.read()
-  assert.equal(invocations, 2)
+  assert.equal(invocations, 3)
   assert.deepEqual(f.calls, [])
   assert.equal(
     record.invocations.filter((i) => i.kind === 'infrastructure').length,
@@ -1274,8 +1274,8 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
   await runTaskVerification(state, new AbortController().signal, f.dependencies)
   const blocked = await f.store.read()
   assert.equal(blocked.cycles[0].completed, false)
-  assert.deepEqual(blocked.cycles[0].evidence, [])
-  assert.deepEqual(f.calls.splice(0), ['fast'])
+  assert.deepEqual(blocked.cycles[0].evidence.map(e => e.outcome), ['fail', 'pass', 'pass'])
+  assert.deepEqual(f.calls.splice(0), ['fast', 'full'])
   f.dependencies.checks = checks
   f.dependencies.repair = async (current) => {
     assert.equal((await f.store.read()).invocations.at(-1)?.kind, 'repair')
@@ -1297,32 +1297,14 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
     'verified',
     JSON.stringify(record.report?.problems)
   )
-  assert.equal(record.cycles[1]?.smoke?.passed, true)
-  assert.deepEqual(
-    record.cycles.slice(1).map((c) => c.evidence.map((e) => e.outcome)),
-    [
-      ['fail', 'pass', 'pass'],
-      ['pass', 'pass', 'pass'],
-      ['pass', 'pass', 'pass'],
-    ]
-  )
-  assert.equal(record.cycles[1]?.evidence[0]?.outcome, 'fail')
-  assert.match(
-    record.cycles[1]?.evidence[0]?.actual ?? '',
-    /Counter interaction defect/
-  )
-  assert.equal(record.cycles[2]?.evidence[0]?.outcome, 'pass')
-  assert.deepEqual(f.calls, [
-    'fast',
-    'full',
-    'review',
-    'repair',
-    'fast',
-    'full',
-    'fast',
-    'full',
-    'review',
+  assert.equal(record.cycles[0]?.smoke?.passed, true)
+  assert.deepEqual(record.cycles.map(c => c.evidence.map(e => e.outcome)), [
+    ['fail', 'pass', 'pass'],
+    ['pass', 'pass', 'pass'],
+    ['pass', 'pass', 'pass'],
   ])
+  assert.match(record.cycles[0]?.evidence[0]?.actual ?? '', /Counter interaction defect/)
+  assert.deepEqual(f.calls, ['fast', 'full', 'review', 'repair', 'fast', 'full', 'fast', 'full', 'review'])
   const report = record.report
   assert.ok(report)
   const operation: VerificationOperation = {
@@ -1684,10 +1666,22 @@ test('real browser: resize and custom Playwright steps retain measurements and i
     const artifact = JSON.parse(await fs.readFile(probe.artifact, 'utf8')) as BrowserProbe
     assert.deepEqual(artifact.steps, probe.steps)
     assert.deepEqual(artifact.observations, probe.observations)
-    const fresh = await browser.probe(obligation, [
+    const fresh = await browser.probe({
+      ...obligation,
+      viewportBounds: {
+        viewports: [{ width: 360, height: 640 }], readiness: 'Canvas mounted',
+        stabilization: 'Two frames', observationMs: 20, tolerancePx: 1, temporaryOverflow: 'allowed',
+      },
+    }, [
       { action: 'observe', expression: "document.querySelector('input').checked" },
+      { action: 'resize', width: 360, height: 640 },
+      { action: 'observe', expression: '({overflowPx: 50})' },
+      { action: 'playwright', code: 'await page.setViewportSize({width:900,height:900}); return true' },
+      { action: 'observe', expression: '({overflowPx: 0})' },
     ], 'resize-invocation', f.dependencies.browserProbeLimits)
     assert.equal(fresh.observations[0].value, false)
+    assert.deepEqual(fresh.observations[2].viewport, { width: 360, height: 640 })
+    assert.deepEqual(fresh.observations[4].viewport, { width: 900, height: 900 })
     const artifactRoot = path.dirname(f.store.file)
     const before = await fs.readdir(artifactRoot)
     await assert.rejects(
@@ -2793,7 +2787,7 @@ for (const blockage of ['exception', 'exit127'] as const) {
     }
     const state = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
     const blocked = await f.store.read()
-    assert.equal(blockedCalls, blockage === 'exception' ? 2 : 1)
+    assert.equal(blockedCalls, blockage === 'exception' ? 3 : 2)
     assert.equal(blocked.schedule.phase, 'targeted')
     assert.equal(blocked.schedule.queue[0]?.id, 'T1:AC1')
     assert.equal(blocked.schedule.finalRequired, true)
@@ -2850,9 +2844,10 @@ test('composed retries retain full review, earlier probes, and evidence review p
   assert.deepEqual(merged?.evidenceReviews, [evidenceReview])
 })
 
-for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'defect'] as const) {
+for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'defect', 'combined', 'combined-limited'] as const) {
   test(`real browser: recovered evidence receives independent review (${outcome})`, async t => {
-    const f = await fixture(t, outcome === 'defect' ? 1 : 0)
+    const combined = outcome === 'combined' || outcome === 'combined-limited'
+    const f = combined ? await projectChangeFixture(t) : await fixture(t, outcome === 'defect' ? 1 : 0)
     const port = await availablePort()
     await fs.writeFile(path.join(f.root, 'counter.html'), '<main>Expected content</main>')
     const state = { ...f.state, devServer: {
@@ -2861,7 +2856,19 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
       url: `http://127.0.0.1:${port}/`, readySelector: 'main',
     } }
     const obligation = { id: 'layout', criterionId: 'T1:AC1', expected: 'Main has expected content', method: 'agent_browser' as const }
-    f.record.plan = { ...f.plan, obligations: [obligation] }
+    const scope = f.plan.obligations.filter(o => o.changeCheck === 'scope')
+    f.record.plan = { ...f.plan, obligations: [obligation, ...scope] }
+    if (combined) {
+      const review = f.dependencies.review
+      f.dependencies.review = async (...args) => {
+        const response = await review(...args)
+        response.result.acceptanceCriteria.push({ criterion: 'T1:AC1', status: 'met', evidence: 'Changes are in scope.' })
+        if (args[1].kind !== 'targeted') return response
+        return outcome === 'combined'
+          ? { ...response, inspectedObligationIds: ['layout'], limitations: [] }
+          : { ...response, inspectedObligationIds: [], limitations: ['Cannot inspect layout'] }
+      }
+    }
     f.record.infrastructureLimit = 0
     await f.store.write(f.record)
     const originalOpen = BrowserExecution.open
@@ -2914,6 +2921,15 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
     }
     await runTaskVerification(state, new AbortController().signal, f.dependencies)
     const record = await f.store.read()
+    if (combined) {
+      assert.equal(reviews, 0)
+      assert.equal(record.cycles[1].evidenceReviews.length, 1)
+      assert.ok(record.cycles[1].checkpoint?.stages.includes('evidence_review'))
+      assert.ok(record.cycles[1].checkpoint?.stages.includes('semantic_review'))
+      assert.equal(record.report?.readiness, outcome === 'combined' ? 'verified' : 'needs_manual_confirmation')
+      assert.equal(record.report?.unresolved.includes('review:evidence:layout'), outcome === 'combined-limited')
+      return
+    }
     assert.equal(reviews, 1)
     assert.equal(record.cycles[0].problems.some(p => p.stage === 'browser_setup'), true)
     assert.equal(record.report?.readiness, outcome === 'unavailable' || outcome === 'uninspected' || outcome === 'unsupported' ? 'needs_manual_confirmation' : 'verified')
@@ -2974,7 +2990,8 @@ test('resuming a blocked evidence-only retry still composes the unchanged full b
   f.dependencies.checks = checks
   await runTaskVerification(state, new AbortController().signal, f.dependencies)
   const resumed = await f.store.read()
-  assert.deepEqual(resumed.cycles.map(c => c.kind), ['initial_full', 'targeted', 'targeted'])
+  assert.deepEqual(resumed.cycles.map(c => c.kind), ['initial_full', 'targeted'])
+  assert.equal(resumed.cycles[1].activity?.observations, 'reused')
   assert.equal(resumed.report?.readiness, 'verified')
   assert.deepEqual(resumed.report?.problems, [])
   assert.equal(resumed.invocations.filter(i => i.kind === 'repair').length, 0)
@@ -3258,7 +3275,7 @@ test('check repairs and criterion repairs use separate allowances', async t => {
 })
 
 for (const failedSuite of ['fast', 'full'] as const) {
-  test(`exhausted ${failedSuite} check defers blocked criterion verification and completes the final pass`, async t => {
+  test(`exhausted ${failedSuite} check preserves independent criterion verification and completes the final pass`, async t => {
     let now = 1_000
     const clock: EpicClock = { now: () => new Date(now).toISOString(), nowMs: () => now }
     const f = await fixture(t, 1, clock)
@@ -3297,8 +3314,8 @@ for (const failedSuite of ['fast', 'full'] as const) {
     assert.equal(record.schedule.finalRequired, false)
     assert.deepEqual(record.schedule.deferred.map(i => i.id), ['check:lint'])
     assert.equal(record.report?.readiness, 'issues_remaining')
-    assert.equal(record.report?.criteria[0].status, 'manual_review_pending')
-    assert.equal(record.report?.criteria[0].evidence[0].gap, 'not_attempted')
+    assert.equal(record.report?.criteria[0].status, 'met')
+    assert.equal(record.report?.criteria[0].evidence[0].outcome, 'pass')
     assert.ok((record.report?.usage.remainingMs ?? 0) > 0)
 
     // A later explicit resume can verify the existing criterion fix once checks recover.
@@ -3855,9 +3872,22 @@ for (const contents of ['installed', 'malformed']) {
   })
 }
 
-for (const change of ['none', 'candidate', 'artifact', 'environment', 'plan']) {
+test('verification surfaces errors reading present package metadata', async t => {
+  const f = await fixture(t)
+  const lock = path.join(f.root, 'node_modules', '.package-lock.json')
+  await fs.mkdir(path.dirname(lock))
+  await fs.symlink(lock, lock)
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  assert.match((await f.store.read()).report?.problems.join(' ') ?? '', /ELOOP/)
+})
+
+for (const change of ['none', 'candidate', 'artifact', 'deleted artifact', 'environment', 'plan', '.package-lock.json', '.modules.yaml']) {
   test('interrupted review validates checkpoint with change to ' + change, async t => {
     const f = await fixture(t, 0)
+    const modules = path.join(f.root, 'node_modules')
+    await fs.mkdir(modules)
+    const metadata = change.startsWith('.') ? path.join(modules, change) : undefined
+    if (metadata) await fs.writeFile(metadata, 'before')
     const controller = new AbortController()
     const paused = await runTaskVerification(f.state, controller.signal, {
       ...f.dependencies,
@@ -3870,6 +3900,8 @@ for (const change of ['none', 'candidate', 'artifact', 'environment', 'plan']) {
     const artifact = record.cycles[0].evidence[0].artifacts[0]
     if (change === 'candidate') await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
     if (change === 'artifact') await fs.appendFile(artifact, ' ')
+    if (change === 'deleted artifact') await fs.unlink(artifact)
+    if (metadata) await fs.writeFile(metadata, 'after')
     if (change === 'environment') f.dependencies.maxOutputBytes++
     if (change === 'plan') {
       assert.ok(record.plan)
@@ -3996,4 +4028,135 @@ test('changed candidate invalidates a completed pass awaiting queue processing',
   assert.match(resumed.cycles[0].invalidated ?? '', /changed/)
   assert.equal(resumed.report?.readiness, 'issues_remaining')
   assert.equal(resumed.report?.criteria[0].evidence[0].outcome, 'fail')
+})
+
+test('one reviewed repair group charges each member and rechecks visual and architectural requirements independently', async t => {
+  const f = await fixture(t, 2)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  f.dependencies.createFindingId = () => 'ownership'
+  const review = f.dependencies.review
+  const finding = layoutFinding('new:1', 'Forced CSS bypasses Phaser sizing ownership')
+  f.dependencies.review = async (state, cycle, operation, context) => {
+    if (cycle.kind === 'initial_full') {
+      assert.deepEqual(context.repairCandidates, ['T1:AC1'])
+      return { state, result: {
+        passed: false, summary: 'Layout and ownership', findings: [finding], reconciliation: [], acceptanceCriteria: [],
+        repairGroups: [{ ids: ['T1:AC1', 'review:new:1'], rationale: 'Shared sizing cause', constraints: 'Preserve pointer transforms' }],
+      } }
+    }
+    if (cycle.additionalTargets) {
+      assert.equal(cycle.evidence[0].outcome, 'pass')
+      assert.equal(context.targetId, 'ownership')
+      return { state, result: {
+        passed: false, summary: 'Looks correct but bypasses Phaser', findings: [{ ...finding, id: 'ownership' }],
+        reconciliation: [{ id: 'ownership', disposition: 'open', reason: 'CSS override remains' }], acceptanceCriteria: [],
+      } }
+    }
+    return review(state, cycle, operation, context)
+  }
+  const repair = f.dependencies.repair
+  f.dependencies.repair = async (state, feedback, operation) => {
+    if (!f.calls.includes('repair')) assert.match(feedback, /Preserve pointer transforms/)
+    else assert.match(feedback, /Explain why the previous change failed/)
+    return repair(state, feedback, operation)
+  }
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const record = await f.store.read()
+  assert.equal(record.report?.readiness, 'verified')
+  assert.deepEqual(record.invocations.map(i => [i.repairItemId, i.additionalRepairIds]), [
+    ['T1:AC1', ['review:ownership']], ['review:ownership', undefined],
+  ])
+  assert.deepEqual(record.report.usage.repairItems.map(i => i.used), [1, 2])
+  assert.equal(record.cycles.at(-1)?.kind, 'final_full')
+})
+
+test('repeated identical failures escalate with history before a fourth unchanged assignment', async t => {
+  const f = await fixture(t, 5)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  f.dependencies.repair = async (state, feedback, operation) => {
+    const invocation = operation.repair?.record.invocations.at(-1)
+    assert.ok(invocation)
+    invocation.implementation = { summary: 'Rejected CSS override', checks: [] }
+    f.calls.push(feedback)
+    return state
+  }
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const record = await f.store.read()
+  assert.equal(record.invocations.length, 3)
+  assert.match(record.invocations[2].reason, /installed source/)
+  assert.match(record.invocations[2].reason, /Rejected CSS override/)
+  assert.match(record.report?.problems.join(' ') ?? '', /Independent diagnosis required/)
+})
+
+test('grouped criteria resume with one charge and retry only the remaining failure', async t => {
+  const f = await fixture(t, 2)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  f.record.criteria.push({ id: 'T1:AC2', text: 'Install record exists' })
+  f.plan.obligations.push({
+    id: 'record', criterionId: 'T1:AC2', expected: 'Install record exists',
+    method: 'automated', execution: shell(assertionCommand("require('fs').existsSync('record.txt')")),
+  })
+  await f.store.write(f.record)
+  const review = f.dependencies.review
+  let interrupted = false
+  f.dependencies.review = async (...args) => {
+    const cycle = args[1]
+    if (cycle.additionalTargets && !interrupted) throw new Error('Review interrupted')
+    const response = await review(...args)
+    if (cycle.kind === 'initial_full') response.result.repairGroups = [{
+      ids: ['T1:AC1', 'T1:AC2'], rationale: 'Independent files', constraints: 'Retain installation evidence',
+    }]
+    return response
+  }
+  const repair = f.dependencies.repair
+  f.dependencies.repair = async (state, feedback, operation) => {
+    assert.ok(operation.repair)
+    if (!interrupted) assert.deepEqual(reportableCommands(operation.repair), ['good', 'record'])
+    else await fs.writeFile(path.join(f.root, 'record.txt'), 'recorded')
+    return repair(state, feedback, operation)
+  }
+  const state = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const paused = await f.store.read()
+  assert.equal(paused.cycles.at(-1)?.completed, false)
+  assert.deepEqual(paused.cycles.at(-1)?.evidence.map(e => e.outcome), ['pass', 'fail'])
+  interrupted = true
+  await runTaskVerification(state, new AbortController().signal, f.dependencies)
+  const resumed = await f.store.read()
+  assert.equal(resumed.report?.readiness, 'verified')
+  assert.deepEqual(resumed.invocations.filter(i => i.kind === 'repair').map(i => i.repairItemId), ['T1:AC1', 'T1:AC2'])
+  assert.deepEqual(resumed.report.usage.repairItems.map(i => i.used), [1, 2])
+})
+
+test('resuming an interrupted group excludes a dismissed secondary finding', async t => {
+  const f = await fixture(t, 2)
+  await fs.writeFile(path.join(f.root, 'candidate.txt'), 'bad')
+  f.dependencies.createFindingId = () => 'secondary'
+  const review = f.dependencies.review
+  f.dependencies.review = async (...args) => {
+    if (args[1].kind !== 'initial_full') return review(...args)
+    return { state: args[0], result: {
+      passed: false, summary: 'Two failures', acceptanceCriteria: [], reconciliation: [],
+      findings: [layoutFinding('new:1', 'Secondary layout issue')],
+      repairGroups: [{ ids: ['T1:AC1', 'review:new:1'], rationale: 'Independent', constraints: 'Preserve layout' }],
+    } }
+  }
+  const repair = f.dependencies.repair
+  f.dependencies.repair = async () => { throw new Error('Interrupted group') }
+  const state = await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const { report } = await f.store.read()
+  assert.ok(report)
+  assert.deepEqual(report.invocations[0].additionalRepairIds, ['review:secondary'])
+  const request = { identity: report.identity, reportId: report.id }
+  await decideTask(state, { ...request, kind: 'review_failure', failureId: 'review:secondary',
+    disposition: 'false_positive', reason: 'Reviewed separately' }, realClock)
+  await decideTask(state, { ...request, kind: 'verify', timeMs: 900_000, reason: 'Continue' }, realClock)
+  f.dependencies.repair = async (current, feedback, operation) => {
+    assert.doesNotMatch(feedback, /Secondary layout issue|review:secondary/)
+    return repair(current, feedback, operation)
+  }
+  await runTaskVerification(state, new AbortController().signal, f.dependencies)
+  const resumed = await f.store.read()
+  assert.equal(resumed.invocations[1].additionalRepairIds, undefined)
+  assert.equal(resumed.invocations[1].completed, true)
+  assert.equal(resumed.report?.readiness, 'verified')
 })

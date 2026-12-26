@@ -1,7 +1,9 @@
+import { repairPackage, repairDiagnosis } from './repair-package.ts'
 import { resumeCycle, validCheckpoint, verificationInputs } from './verification-checkpoint.ts'
 import { taskHistory } from './task-history.ts'
 import { dismissedRepairItemIds, pendingAcceptancePasses } from './failure-review.ts'
 import { canRepairItem } from './repair-allowance.ts'
+import type { BrowserEvidenceAssessment, SemanticAssessment } from './browser-evidence-review.ts'
 import type { BrowserProbeLimits } from './browser-evidence-types.ts'
 import { appendEvent } from './persistence.ts'
 import { executeVerificationCycle } from './verification-cycle.ts'
@@ -9,7 +11,6 @@ import {
   processVerificationCycle,
   refreshQueuedCriteria,
   selectedPlan,
-  repairInstructions,
   deferExhaustedRepair,
 } from './verification-schedule.ts'
 import { randomUUID } from 'node:crypto'
@@ -18,9 +19,9 @@ import type {
   EpicTimer,
   EpicDomainState,
   CheckSuiteResult,
-  ReviewResult,
 } from './types.ts'
 import type {
+  VerificationWorkItem,
   VerificationOperation,
   VerificationCycle,
   VerificationPlan,
@@ -51,13 +52,13 @@ export interface VerificationDependencies {
     cycle: VerificationCycle,
     operation: VerificationOperation,
     context: FindingReviewContext
-  ): Promise<{ state: EpicDomainState; result: ReviewResult }>
+  ): Promise<{ state: EpicDomainState } & SemanticAssessment>
   reviewEvidence(
     state: EpicDomainState,
     cycle: VerificationCycle,
     operation: VerificationOperation,
     context: FindingReviewContext
-  ): Promise<{ state: EpicDomainState; result: ReviewResult; inspectedObligationIds: string[]; limitations: string[] }>
+  ): Promise<{ state: EpicDomainState } & BrowserEvidenceAssessment>
   repair(
     state: EpicDomainState,
     feedback: string,
@@ -213,6 +214,7 @@ export async function runTaskVerification(
         schedule.phase === 'targeted' ? schedule.queue[0] : undefined
       if (schedule.phase === 'targeted' && !target)
         throw new Error('Targeted verification requires a queued item.')
+      let additionalTargets: VerificationWorkItem[] = []
       if (target?.action === 'repair') {
         if (dismissedRepairs.has(target.id)) {
           schedule.deferred.push(...schedule.queue.splice(0, 1))
@@ -233,16 +235,22 @@ export async function runTaskVerification(
           break
         }
         if (!schedule.repairInvocationId) {
-          if (!canRepairItem(record, target.id)) {
-            deferExhaustedRepair(record, target)
+          const diagnosis = repairDiagnosis(record, target)
+          if (!canRepairItem(record, target.id) || diagnosis.stalled) {
+            deferExhaustedRepair(record, diagnosis.attempt > 1 ? {
+              ...target, escalation: JSON.stringify({ diagnosis, next: 'Independent diagnosis required before further repairs.' })
+            } : target)
             await store.write(record)
             continue
           }
+          const batch = repairPackage(record, target, dismissedRepairs)
           const id = await store.charge(
             record,
             'repair',
-            repairInstructions(target),
-            target.id
+            batch.reason,
+            target.id,
+            undefined,
+            batch.additional.map(item => item.id)
           )
           schedule.repairInvocationId = id
           schedule.finalRequired = true
@@ -253,14 +261,25 @@ export async function runTaskVerification(
         )
         if (!invocation)
           throw new Error('Scheduled repair invocation disappeared.')
+        additionalTargets = (invocation.additionalRepairIds ?? []).map(id => {
+          const member = schedule.queue.find(item => item.id === id && item.action === 'repair')
+          if (!member) throw new Error('Missing scheduled repair group member ' + id)
+          return member
+        })
         if (!invocation.completed && repairAfterInterruptionGranted) {
           // A resumed interrupted invocation needs a fresh charged attempt.
           if (interruptedRepair?.id === invocation.id) {
+            // A changed disposition invalidates the original group instructions.
+            // Leave other members queued for individual revalidation.
+            const splitGroup = additionalTargets.some(item => dismissedRepairs.has(item.id))
+            if (splitGroup) additionalTargets = []
             schedule.repairInvocationId = await store.charge(
               record,
               'repair',
-              repairInstructions(target),
-              target.id
+              splitGroup ? repairPackage(record, target, dismissedRepairs).reason : invocation.reason,
+              target.id,
+              undefined,
+              additionalTargets.map(item => item.id)
             )
             await store.write(record)
           }
@@ -288,6 +307,7 @@ export async function runTaskVerification(
         attempt: record.cycles.length + 1,
         kind: phase,
         target,
+        ...(additionalTargets.length ? { additionalTargets } : {}),
         repairInvocationId: schedule.repairInvocationId,
         candidateRevision: record.invocations.filter((i) => i.kind === 'repair')
           .length,
@@ -300,7 +320,7 @@ export async function runTaskVerification(
           ...(state.lastDiffPath ? [state.lastDiffPath] : []),
         ],
         state,
-        plan: target ? selectedPlan(plan, target) : executionPlan,
+        plan: target ? selectedPlan(plan, target, additionalTargets) : executionPlan,
         ...(passes.length ? { humanPasses: passes } : {}),
       }
       const inputs = await verificationInputs(fresh, plan, dependencies)

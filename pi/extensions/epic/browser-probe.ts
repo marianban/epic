@@ -24,6 +24,7 @@ export async function runBrowserProbe(input: {
   steps: BrowserStep[]
   invocationId: string
   limits: BrowserProbeLimits
+  awaitCancellation(): Promise<void>
   ready(page: Page): Promise<void>
   monitor(page: Page, errors: string[]): void
 }): Promise<BrowserProbe> {
@@ -62,13 +63,6 @@ export async function runBrowserProbe(input: {
   let recording: { page: Page; startedAt: number } | undefined
   let tracing = false
   let captureDurationMs = 0
-  let abortClose: Promise<void> | undefined
-  const abort = () => {
-    abortClose = context.close().catch((error: unknown) => {
-      probe.probeErrors.push(String(error))
-    })
-  }
-  execution.operation.signal.addEventListener('abort', abort, { once: true })
   try {
     execution.operation.remainingMs()
     await context.tracing.start({ screenshots: true, snapshots: true })
@@ -111,6 +105,11 @@ export async function runBrowserProbe(input: {
           if (observation)
             probe.observations.push({
               ...observation,
+              ...(input.obligation.viewportBounds && {
+                viewport: await page.evaluate<{ width: number; height: number }>(
+                  '({ width: innerWidth, height: innerHeight })'
+                ),
+              }),
               id: randomUUID(),
               stepIndex,
               timestamp: execution.nowMs(),
@@ -126,8 +125,10 @@ export async function runBrowserProbe(input: {
       error instanceof Error ? error.message : String(error)
     )
   } finally {
-    execution.operation.signal.removeEventListener('abort', abort)
-    if (recording) {
+    // BrowserExecution closes the entire browser on abort. Do not start a
+    // competing context or recording shutdown after disconnection.
+    const cancelled = execution.operation.signal.aborted
+    if (recording && !cancelled) {
       try {
         await recording.page.screencast.stop()
         const { metadata } = await readProbeVideo({
@@ -147,14 +148,14 @@ export async function runBrowserProbe(input: {
       }
     }
     try {
-      if (tracing) await context.tracing.stop({ path: probe.trace })
+      if (tracing && !cancelled) await context.tracing.stop({ path: probe.trace })
       else probe.trace = ''
     } catch (error) {
       probe.probeErrors.push(`Trace cleanup: ${String(error)}`)
       probe.trace = ''
     } finally {
       try {
-        if (abortClose) await abortClose
+        if (cancelled) await input.awaitCancellation()
         else await context.close()
       } catch (error) {
         probe.probeErrors.push(`Context cleanup: ${String(error)}`)

@@ -113,3 +113,28 @@ test('review context carries provenance and instructions preserve focused scope'
   context.findings[0].feedback.message = 'Changed copy'
   assert.notEqual(context.findings[0].feedback.message, f.findings[0].feedback.message)
 })
+
+test('reopening a regression requires new evidence and replays under the original ID', () => {
+  const f = initial()
+  const context = findingReviewContext(f.findings, 'f1')
+  const closed = reconcileFindings(f.findings, context, result([], f.findings.map(entry =>
+    disposition(entry.id, 'resolved', { evidence: 'Removed overrides' }))), 'r2', noIds, true)
+  const next = findingReviewContext(closed.findings, undefined)
+  assert.throws(() => reconcileFindings(closed.findings, next, result([finding('f1')], []), 'r3', noIds, true), /new evidence/)
+  const reopened = reconcileFindings(closed.findings, next, result([{
+    ...finding('f1'), reopenEvidence: 'New narrow media query forces canvas width again',
+  }], []), 'r3', noIds, true)
+  assert.equal(reopened.findings[0].status, 'open')
+  assert.equal(reopened.findings[0].originatingReviewId, 'r1')
+  validateFindingHistory(reopened.findings, [f.review,
+    { ...f.review, id: 'r2', context, result: closed.result },
+    { ...f.review, id: 'r3', context: next, result: reopened.result },
+  ])
+})
+
+test('repair group IDs must refer to current failures and cannot overlap', () => {
+  const context = { ...findingReviewContext([], undefined), repairCandidates: ['criterion', 'check:lint'] }
+  const group = { ids: ['criterion', 'check:lint'], rationale: 'Independent', constraints: 'Preserve sizing' }
+  for (const repairGroups of [[group, group], [{ ...group, ids: ['criterion', 'unknown'] }]])
+    assert.throws(() => reconcileFindings([], context, { ...result([], []), repairGroups }, 'r1', noIds, true), /distinct current actionable/)
+})

@@ -50,6 +50,7 @@ export interface VerificationWorkItem {
   id: string
   kind: 'criterion' | 'check' | 'smoke' | 'semantic'
   criterionId?: string
+  escalation?: string
   feedback: string
   action: 'repair' | 'verify'
 }
@@ -90,6 +91,7 @@ export interface VerificationCycle {
   activity?: StageActivity
   interruptions?: { activity: StageActivity; diagnostics: string[] }[]
   kind: 'initial_full' | 'targeted' | 'final_full'
+  additionalTargets?: VerificationWorkItem[]
   target?: VerificationWorkItem
   repairInvocationId?: string
   completed: boolean
@@ -133,6 +135,7 @@ export interface AllowanceInvocation {
   reason: string
   at: number
   completed: boolean
+  additionalRepairIds?: string[]
   repairItemId?: string
 }
 export type FailureDisposition = 'request_fix' | 'false_positive' | 'accepted_noncritical'
@@ -295,6 +298,9 @@ export interface RegisteredFinding {
 }
 export interface FindingReviewContext {
   findings: RegisteredFinding[]
+  resolved?: RegisteredFinding[]
+  repairCandidates?: string[]
+  additionalTargets?: string[]
   targetId?: string
 }
 export interface FindingReviewRecord {

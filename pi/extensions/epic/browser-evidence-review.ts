@@ -3,6 +3,8 @@ import { validateReviewResult } from './review-validation.ts'
 import type { ReviewResult } from './types.ts'
 import type { VerificationCycle } from './verification-types.ts'
 
+export type SemanticAssessment = { result: ReviewResult } | BrowserEvidenceAssessment
+
 export interface BrowserEvidenceAssessment {
   result: ReviewResult
   inspectedObligationIds: string[]
@@ -45,4 +47,27 @@ export function validateBrowserInspection(value:unknown,ids:string[]){
     )
   validateReviewResult(assessment.result)
   return assessment
+}
+
+export function recordBrowserInspection(
+  cycle: VerificationCycle,
+  assessment: BrowserEvidenceAssessment,
+  result: ReviewResult
+) {
+  const obligationIds = browserObligationIds(cycle)
+  cycle.evidenceReviews.push({
+    identity: cycle.identity,
+    obligationIds: assessment.inspectedObligationIds,
+    result,
+    limitations: assessment.limitations,
+  })
+  const missing = obligationIds.filter(
+    (id) => !assessment.inspectedObligationIds.includes(id)
+  )
+  if (missing.length || assessment.limitations.length)
+    cycle.problems.push({
+      stage: 'evidence_review',
+      obligationIds: missing.length ? missing : obligationIds,
+      message: `Browser evidence review incomplete: ${assessment.limitations.join('; ') || `uninspected obligations ${missing.join(', ')}`}`,
+    })
 }

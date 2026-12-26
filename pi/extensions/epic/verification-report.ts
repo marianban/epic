@@ -60,7 +60,7 @@ export function constructReviewReport(
     unresolved.push('check:browser-smoke')
   for (const entry of cycle?.evidence ?? []) {
     if (entry.method !== 'agent_browser' || !entry.conclusion) continue
-    const fullReview = record.cycles.some(c => c.kind !== 'targeted' && c.identity === entry.identity && c.review)
+    const fullReview = record.cycles.some(c => !c.invalidated && c.kind !== 'targeted' && c.identity === entry.identity && c.review)
     const focusedReview = cycle?.evidenceReviews.some(r =>
       r.identity === entry.identity && r.obligationIds.includes(entry.obligationId) && !r.limitations.length)
     if (!fullReview && !focusedReview) unresolved.push(`review:evidence:${entry.obligationId}`)
@@ -81,7 +81,7 @@ export function constructReviewReport(
   const problems = [...(cycle?.problems.map(p => p.message) ?? [
     'No current verification cycle.',
     ...(record.cycles.at(-1)?.problems.map(p => p.message) ?? []),
-  ]), ...pendingItems.filter(item => item.kind !== 'semantic').map(item => `Pending ${item.action}: ${item.id}. ${item.feedback}`), ...(fullPending ? ['Final full verification remains incomplete.'] : [])]
+  ]), ...pendingItems.filter(item => item.kind !== 'semantic' || item.escalation).map(item => `Pending ${item.action}: ${item.id}. ${item.escalation ?? item.feedback}`), ...(fullPending ? ['Final full verification remains incomplete.'] : [])]
   for (const [i] of problems.entries()) unresolved.push(`problem:${i + 1}`)
   if (cycle?.fast && !cycle.fast.passed) unresolved.push('check:fast')
   if (cycle?.full && !cycle.full.passed) unresolved.push('check:full')
@@ -237,7 +237,7 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     '',
     ...report.history.map(
       (c) =>
-        `- Cycle ${c.attempt}: ${c.kind}; ${c.target ? `target ${c.target.id}; ` : ''}${c.identity}; criteria version ${c.plan?.criterionVersion ?? 'unknown'}, scenario version ${c.plan?.version ?? 'unknown'}; ${c.invalidated ?? ''}; ${c.problems.map(p => p.message).join('; ')}; ${c.artifacts.map((p) => artifactLink('artifact', p)).join(' ')}`
+        `- Cycle ${c.attempt}: ${c.kind}; ${c.target ? `target ${[c.target, ...(c.additionalTargets ?? [])].map(item => item.id).join(', ')}; ` : ''}${c.identity}; criteria version ${c.plan?.criterionVersion ?? 'unknown'}, scenario version ${c.plan?.version ?? 'unknown'}; ${c.invalidated ?? ''}; ${c.problems.map(p => p.message).join('; ')}; ${c.artifacts.map((p) => artifactLink('artifact', p)).join(' ')}`
     ),
     '',
     '## Human decisions',

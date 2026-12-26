@@ -456,3 +456,34 @@ test('likely failures require cited contradictions, uncertainty and a confirmati
   const altered = { ...result, suspectedFailure: { ...suspectedFailure, confirmationCheck: 'Changed claim' } }
   assert.match((await validateAcceptanceEvidence([altered], plan, 'cycle', 1, f.root)).problems.join(' '), /Artifact does not establish/)
 })
+
+test('viewport pass preserves transient overflow and enforces the approved observation window', async t => {
+  const f = await fixture(t)
+  const bounds = f.options.obligation.viewportBounds = {
+    viewports: [{ width: 360, height: 640 }], readiness: 'Canvas mounted',
+    stabilization: 'Two frames', observationMs: 20, tolerancePx: 1, temporaryOverflow: 'allowed' as const,
+  }
+  f.probe.steps.unshift({ action: 'resize', width: 360, height: 640 })
+  f.probe.observations.forEach((o, i) => {
+    o.stepIndex++
+    o.viewport = bounds.viewports[0]
+    o.value = { overflowPx: i === 0 ? 50 : 0 }
+  })
+  f.conclusion.basis = 'observations'
+  f.conclusion.temporalComparison = 'Only settled overflow is prohibited.'
+  f.conclusion.observations.forEach((o, i) => {
+    o.target = 'canvas'
+    o.property = 'overflowPx'
+    o.value = i === 0 ? '50' : '0'
+  })
+  const pass = await f.conclude(f.conclusion)
+  assert.equal(pass.conclusion?.observations[0].value, '50')
+  await assert.rejects(f.conclude({ ...f.conclusion, evidenceIds: ['after'] }), /Retain earlier/)
+  f.probe.observations[1].viewport = { width: 900, height: 900 }
+  await assert.rejects(f.conclude(f.conclusion), /does not match the approved viewport/)
+  f.probe.observations[1].viewport = bounds.viewports[0]
+  bounds.observationMs = 21
+  await assert.rejects(f.conclude(f.conclusion), /immediate and settled/)
+  f.options.obligation.viewportBounds = { ...bounds, temporaryOverflow: 'forbidden' }
+  await assert.rejects(f.conclude(f.conclusion), /exceeds the approved tolerance/)
+})
