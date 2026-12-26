@@ -6,7 +6,7 @@ import type {
   ApprovedCriterion,
   VerificationMethod,
 } from './verification-contract.ts'
-import type { PlanValidationIssue } from './plan-validation-error.ts'
+import { syntaxIssue, type PlanValidationIssue } from './plan-validation-error.ts'
 
 const fields: Record<VerificationMethod, string[]> = {
   automated: ['execution', 'steps'],
@@ -41,11 +41,11 @@ export function browserStepSemanticIssues(
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
       return [
-        {
-          path: `${path}.code`,
-          code: 'invalid_playwright',
-          message: error.message,
-        },
+        syntaxIssue(
+          `${path}.code`, 'invalid_playwright', error.message,
+          'an async Playwright function body',
+          'Correct the JavaScript syntax in this step.'
+        ),
       ]
     }
   }

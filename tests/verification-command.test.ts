@@ -1,3 +1,4 @@
+import { nodeExample, shellExample } from '../pi/extensions/epic/verification-runtime.ts'
 import { commandVerdict } from '../pi/extensions/epic/verification-command-verdict.ts'
 import assert from 'node:assert/strict'
 import * as fs from 'node:fs/promises'
@@ -8,6 +9,33 @@ import { SandboxManager } from '@anthropic-ai/sandbox-runtime'
 import { verifyCommand } from '../pi/extensions/epic/verification-command.ts'
 import { quoteProcessInvocation } from '../pi/extensions/epic/execution-sandbox.ts'
 import type { VerificationOperation } from '../pi/extensions/epic/verification-types.ts'
+
+test('shared examples measure repository files and expose callback misuse', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'verification-examples-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const run = (execution: NonNullable<Parameters<typeof verifyCommand>[0]['execution']>) =>
+    verifyCommand(
+      { id: 'record', criterionId: 'AC1', expected: 'Record exists', method: 'static', execution },
+      root, root, 'examples', 1,
+      { signal: new AbortController().signal, remainingMs: () => 5000 },
+      4096, 'planned'
+    )
+  const node = { kind: 'node', source: nodeExample } as const
+  const shell = { kind: 'shell', commandProtocol: 'verdict-v1', command: shellExample } as const
+  for (const check of [node, shell]) {
+    const missing = await run(check)
+    assert.equal(missing.outcome, 'fail', missing.actual)
+    assert.match(missing.actual, /Missing .*record.txt/)
+  }
+  await fs.writeFile(path.join(root, 'record.txt'), 'ok')
+  for (const check of [node, shell]) {
+    const found = await run(check)
+    assert.equal(found.outcome, 'pass', found.actual)
+  }
+  const misuse = await run({ ...node, source: nodeExample.replace('fs.promises.readFile', 'fs.readFile') })
+  assert.equal(misuse.outcome, 'inconclusive')
+  assert.match(misuse.actual, /cb|callback/i)
+})
 
 test('acceptance assertions allow script references and arbitrary build output', async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'verification-command-'))

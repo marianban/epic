@@ -68,7 +68,7 @@ export class SubmissionSession<T> {
         JSON.stringify({
           issues: errors,
           remainingCorrections: Number.isFinite(remaining) ? remaining : null,
-        }) + (error instanceof PlanValidationError ? '\n' + error.message : ''),
+        }),
         { cause: error }
       )
     }

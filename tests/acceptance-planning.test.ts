@@ -1,3 +1,4 @@
+import { executionInstructions } from '../pi/extensions/epic/verification-runtime.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import * as fs from 'node:fs/promises'
@@ -307,6 +308,10 @@ async function fixture(
 
 test('planner contract includes valid full-plan, method, and browser action examples', () => {
   const prompt = scenarioPlanningPrompt(criteria, 1, 1)
+  assert.ok(prompt.includes(executionInstructions))
+  assert.match(prompt, /validate_verification_checks/)
+  assert.match(prompt, /fs.readFile requires a callback/)
+  assert.match(prompt, /inspect must return literal true/)
   const exampleLine = prompt
     .split('\n')
     .find((line) => line.startsWith('Complete example'))
@@ -450,7 +455,13 @@ test('semantic review returns defects to the planner and only freezes the approv
   }
   assert.match(f.reviewPrompts[0], /Create host/)
   assert.match(f.reviewPrompts[0], /#footer/)
-  assert.match(f.prompts[1], /The selector matches the footer/)
+  const revisionData = f.prompts[1].split('\n').at(-1)
+  assert.ok(revisionData)
+  const revision = JSON.parse(revisionData)
+  assert.deepEqual(revision.review.findings, [
+    { ...rejection.submission.value.findings[0], id: 'F1.1' },
+  ])
+  assert.doesNotMatch(f.prompts[1], /semantic_review/)
   assert.match(f.prompts[1], /Inspect the game container/)
   assert.match(f.reviewPrompts[1], /#game-container/)
   const record = await f.store.read()
@@ -624,6 +635,34 @@ test('missing, incomplete, contradictory and failed reviews cannot approve a pla
     assert.equal((await f.store.read()).plan, undefined)
   }
   assert.equal(f.reviewPrompts.length, 4)
+})
+
+test('syntax rejections retain IDs and diagnostics in one counted submission', async t => {
+  const bad = {
+    ...validPlan(),
+    obligations: [
+      { kind: 'node', source: 'return (' },
+      { kind: 'shell', commandProtocol: 'verdict-v1', command: 'if true' },
+    ].map((execution) => ({
+      id: execution.kind, execution, method: 'static',
+      criterionId: criteria[0].id, expected: criteria[0].text,
+    })),
+  }
+  const f = await fixture(t, [JSON.stringify(bad), JSON.stringify(validPlan())])
+  await f.services.prepareVerification(f.state)
+  const events = await loadEpicEvents(f.state)
+  const rejected = events.filter(e => e.type === 'acceptance_plan_attempt_rejected')
+  assert.equal(rejected.length, 1)
+  assert.equal(rejected[0].payload.attempt, 1)
+  assert.equal(events.find(e => e.type === 'acceptance_plan_accepted')?.payload.attempt, 2)
+  assert.equal(f.prompts.length, 1)
+  const issues = rejected[0].payload.issues as PlanValidationError['issues']
+  assert.deepEqual(issues.map(i => [i.path, i.code]), [
+    ['obligations[0].execution.source', 'invalid_javascript'],
+    ['obligations[1].execution.command', 'invalid_shell_syntax'],
+  ])
+  assert.match(issues[0].message, /Check node: .*Expected a valid async/)
+  assert.match(issues[1].message, /Check shell: .*Expected a complete/)
 })
 
 test('invalid submissions receive corrections within one planner invocation', async (t) => {

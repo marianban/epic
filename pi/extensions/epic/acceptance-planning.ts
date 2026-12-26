@@ -1,6 +1,7 @@
 import { IncompatibleLedgerError } from './ledger-version.ts'
 import { reviewAcceptancePlan } from './acceptance-plan-review.ts'
 import { nextReviewHistory, type ReviewHistory, type ReviewScope } from './acceptance-review-scope.ts'
+import { formatPlanIssues } from './plan-validation-error.ts'
 import { randomUUID } from 'node:crypto'
 import type { AgentRunResult } from './agents.ts'
 import type { AcceptancePlanInvocation } from './acceptance-plan-session.ts'
@@ -221,9 +222,7 @@ export async function prepareAcceptancePlan(
             attempts,
             outcome.protocolError ??
               (issues.length
-                ? issues
-                    .map((issue) => `${issue.path}: ${issue.message}`)
-                    .join('\n')
+                ? formatPlanIssues(issues)
                 : 'No successful submit_acceptance_plan submission was received.'),
             issues
           )
@@ -283,7 +282,7 @@ export async function prepareAcceptancePlan(
             throw new AcceptancePlanningError(
               'invalid_output',
               attempts,
-              new PlanValidationError(findings).message,
+              formatPlanIssues(findings),
               findings
             )
           continue

@@ -1,3 +1,5 @@
+import { executionInstructions } from '../pi/extensions/epic/verification-runtime.ts'
+import { reviewAcceptancePlan } from '../pi/extensions/epic/acceptance-plan-review.ts'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
@@ -53,6 +55,29 @@ const corrected: AcceptanceReview = {
     },
   ],
 }
+
+test('review receives the execution contract without planner tools', async () => {
+  const task = {
+    id: 'T', title: 'Show A', objective: 'Show A', reason: 'Visible output',
+    files: { context: [], expectedChanges: [] }, implementation: [],
+    acceptanceCriteria: previous.plan.criteria.map(c => c.text),
+    verification: [], manualReviewSteps: [], risks: [], requiredChecks: [], deferredChecks: [],
+  }
+  await reviewAcceptancePlan(
+    task, previous.plan, { revision: 1, previous: undefined, resolved: [] },
+    'review', async (prompt) => {
+      assert.ok(prompt.includes(executionInstructions))
+      assert.match(prompt, /failing operation.*smallest sufficient correction/)
+      assert.doesNotMatch(prompt, /validate_verification_checks|validate_shell_command|submit_acceptance_plan\b/)
+      return {
+        role: 'verification-plan-reviewer', exitCode: 0, output: '', stderr: '', stdoutLogPath: 'review',
+        submission: { kind: 'acceptance_plan_review', value: {
+          ...initial, approved: true, findings: [], summary: 'Covered.',
+        } },
+      }
+    }
+  )
+})
 
 test('revision scope covers open, changed, added and removed checks while preserving unaffected siblings', () => {
   const next = plan(['C1', 'B2', 'A1', 'A2', 'C2'])

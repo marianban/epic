@@ -1,4 +1,7 @@
-import { commandInstructions } from './verification-command-verdict.ts'
+import {
+  executionInstructions,
+  validationInstructions,
+} from './verification-runtime.ts'
 import { renderPrompt } from './prompt-template.ts'
 import type {
   ApprovedCriterion,
@@ -115,7 +118,8 @@ export function scenarioPlanningPrompt(
     { action: 'capture', selector: 'canvas', count: 3, intervalMs: 200 },
   ]
   return renderPrompt('verification-planner', {
-    commandInstructions,
+    executionInstructions,
+    validationInstructions,
     scenarioVersion: String(scenarioVersion),
     criterionVersion: String(criterionVersion),
     criteria: JSON.stringify(criteria),

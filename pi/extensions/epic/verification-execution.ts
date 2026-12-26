@@ -7,7 +7,10 @@ import { compileNodeCheck } from './node-check-compiler.ts'
 import { listsGitChanges } from './project-changes.ts'
 import { regexSyntaxError } from './command-syntax.ts'
 import { shellSyntaxError, shellSyntaxTimeoutMs } from './shell-syntax.ts'
-import type { PlanValidationIssue } from './plan-validation-error.ts'
+import {
+  syntaxIssue,
+  type PlanValidationIssue,
+} from './plan-validation-error.ts'
 
 const validator = compile(executionSchema)
 export function executionText(value: VerificationExecution) {
@@ -43,13 +46,41 @@ export function executionIssues(
       compileNodeCheck(input)
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error
-      return [{ path, code: 'invalid_javascript', message: error.message }]
+      return [
+        syntaxIssue(
+          path,
+          'invalid_javascript',
+          error.message,
+          'a valid async JavaScript function body',
+          error.message.includes('import statement')
+            ? 'Use dynamic import() instead of a static import.'
+            : 'Correct the syntax in source and recheck the body.'
+        ),
+      ]
     }
   } else if (checkSyntax) {
     const shell = shellSyntaxError(input, shellSyntaxTimeoutMs)
-    if (shell) return [{ path, code: 'invalid_shell_syntax', message: shell }]
+    if (shell)
+      return [
+        syntaxIssue(
+          path,
+          'invalid_shell_syntax',
+          shell,
+          'a complete /bin/sh command',
+          'Check quoting and close any unfinished shell constructs.'
+        ),
+      ]
     const regex = regexSyntaxError(input)
-    if (regex) return [{ path, code: 'invalid_regex', message: regex }]
+    if (regex)
+      return [
+        syntaxIssue(
+          path,
+          'invalid_regex',
+          regex,
+          'a valid JavaScript regular expression',
+          'Correct the regex literal in the Node eval argument.'
+        ),
+      ]
   }
   return []
 }

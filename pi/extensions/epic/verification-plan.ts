@@ -111,8 +111,24 @@ function validatePlan(
       fieldUsable(schemaIssues)
     ),
   ]
-  if (!planValidator.check(value) || issues.length)
+  if (!planValidator.check(value) || issues.length) {
+    // Keep field paths machine-readable even when the planner reorders checks.
+    if (
+      value &&
+      typeof value === 'object' &&
+      'obligations' in value &&
+      Array.isArray(value.obligations)
+    ) {
+      for (const issue of issues) {
+        const match = /^obligations\[(\d+)\]\./.exec(issue.path)
+        if (!match) continue
+        const id = value.obligations[Number(match[1])]?.id
+        if (typeof id === 'string' && id.trim())
+          issue.message = `Check ${id}: ${issue.message}`
+      }
+    }
     throw new PlanValidationError(issues)
+  }
   return value
 }
 

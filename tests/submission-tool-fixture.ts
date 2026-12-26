@@ -22,6 +22,7 @@ import type { AgentOutputCollector } from '../pi/extensions/epic/agents.ts'
 
 export type ScriptedTurn =
   | Record<string, unknown>[]
+  | { tool: string; args: Record<string, unknown> }
   | { stopReason: 'stop' | 'length' | 'error' | 'aborted'; text: string }
 
 /** Real Pi lifecycle, deterministic model responses, no provider/network/schema enforcement. */
@@ -86,7 +87,7 @@ export async function runSubmissionTool(
       inputs.push(structuredClone(input))
       const args = script[inputs.length - 1]
       assert.ok(args, 'Unexpected additional model request')
-      if (!Array.isArray(args)) {
+      if ('stopReason' in args) {
         message.stopReason = args.stopReason
         message.content = [{ type: 'text', text: args.text }]
         if (args.stopReason === 'error' || args.stopReason === 'aborted') {
@@ -102,10 +103,11 @@ export async function runSubmissionTool(
         result.end(message)
         return result
       }
-      message.content = args.map((arguments_, index) => ({
+      const calls = Array.isArray(args) ? args : [args.args]
+      message.content = calls.map((arguments_, index) => ({
         type: 'toolCall',
         id: `call-${inputs.length}-${index}`,
-        name: toolName,
+        name: Array.isArray(args) ? toolName : args.tool,
         arguments: JSON.parse(JSON.stringify(arguments_)),
       }))
       result.push({ type: 'done', reason: 'toolUse', message })
@@ -134,7 +136,7 @@ export async function runSubmissionTool(
     resourceLoader,
     settingsManager,
     sessionManager: SessionManager.inMemory(root),
-    tools: [toolName],
+    tools: [toolName, ...new Set(script.flatMap(turn => 'tool' in turn ? [turn.tool] : []))],
   })
   t.after(() => session.dispose())
   const hookErrors: string[] = []

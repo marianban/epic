@@ -1,3 +1,4 @@
+import { registerCheckTool, checkToolName } from '../pi/extensions/epic/verification-check-tool.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { compile } from '@earendil-works/pi-schema'
@@ -58,7 +59,10 @@ function malformed(): Record<string, unknown> {
 function runPi(t: TestContext, script: ScriptedTurn[], maxSubmissions: number) {
   const planning = { ...context, maxSubmissions }
   return runSubmissionTool(t, script, 'submit_acceptance_plan',
-    pi => registerAcceptancePlannerTools(pi, planning), new AgentOutputCollector({ acceptancePlan: planning }))
+    pi => {
+      registerCheckTool(pi)
+      registerAcceptancePlannerTools(pi, planning)
+    }, new AgentOutputCollector({ acceptancePlan: planning }))
 }
 
 test('Pi schema rejections are corrected in the same session without constrained sampling', async (t) => {
@@ -204,8 +208,7 @@ test('the next agent turn receives combined schema and semantic errors', async (
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
     .join('\n')
-  for (const issue of issues)
-    assert.ok(feedback.includes(`${issue.path}: ${issue.message}`))
+  assert.deepEqual(JSON.parse(feedback), { issues, remainingCorrections: 2 })
   assert.deepEqual(result.output.acceptancePlan?.plan, plan())
 })
 
@@ -434,4 +437,44 @@ test('planner corrects Playwright syntax before running any code', async t => {
   assert.equal(result.errors.length, 1)
   assert.match(result.errors[0], /obligations\[0\]\.steps\[0\]\.code/)
   assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+})
+
+test('free checks and counted submissions report matching syntax issues once', async t => {
+  const checks = [
+    { id: 'read', execution: { kind: 'node', source: 'return (' } },
+    { id: 'list', execution: { kind: 'shell', commandProtocol: 'verdict-v1', command: 'if true' } },
+  ]
+  const invalid = {
+    ...plan(),
+    obligations: checks.map(check => ({
+      ...check, method: 'static', criterionId: 'task:AC1', expected: 'Visible',
+    })),
+  }
+  const result = await runPi(t, [
+    { tool: checkToolName, args: { checks } }, [invalid], [plan()],
+  ], 2)
+  const responses = result.inputs[2].messages
+    .filter(message => message.role === 'toolResult')
+    .flatMap(message => message.content)
+    .filter(part => part.type === 'text')
+    .map(part => JSON.parse(part.text))
+  const attempts = result.output.acceptancePlan?.submissions
+  assert.ok(attempts)
+  assert.deepEqual(attempts.map(a => a.accepted), [false, true])
+  const issues = attempts[0].issues
+  assert.deepEqual(responses[1], { issues, remainingCorrections: 1 })
+  assert.deepEqual(issues.map(i => i.code), ['invalid_javascript', 'invalid_shell_syntax'])
+  assert.deepEqual(responses[0], {
+    valid: false,
+    results: checks.map(({ id }, index) => {
+      const field = index === 0 ? 'source' : 'command'
+      const issue = issues[index]
+      assert.equal(issue.path, `obligations[${index}].execution.${field}`)
+      assert.ok(issue.message.startsWith(`Check ${id}: `))
+      return { id, valid: false, issues: [{
+        path: `checks[${index}].execution.${field}`,
+        code: issue.code, message: issue.message.slice(`Check ${id}: `.length),
+      }] }
+    }),
+  })
 })

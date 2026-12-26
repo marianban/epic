@@ -4,10 +4,28 @@ export interface PlanValidationIssue {
   message: string
 }
 
+export function formatPlanIssues(issues: PlanValidationIssue[]): string {
+  return issues.map(({ path, message }) => `${path}: ${message}`).join('\n')
+}
+
+export function syntaxIssue(
+  path: string,
+  code: string,
+  observed: string,
+  expected: string,
+  correction: string
+): PlanValidationIssue {
+  return {
+    path,
+    code,
+    message: `${observed} — Expected ${expected}. ${correction}`,
+  }
+}
+
 export class PlanValidationError extends Error {
   readonly issues: PlanValidationIssue[]
   constructor(issues: PlanValidationIssue[]) {
-    super(issues.map((issue) => `${issue.path}: ${issue.message}`).join('\n'))
+    super(formatPlanIssues(issues))
     this.name = 'PlanValidationError'
     this.issues = issues
   }

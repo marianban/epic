@@ -17,6 +17,8 @@ import { manualReviewSubmission } from '../pi/extensions/epic/dashboard/manual-r
 import { finalVerificationStatus } from '../pi/extensions/epic/final-verification-status.ts'
 import { criteriaProgress } from '../pi/extensions/epic/dashboard/criteria-progress.ts'
 import { projectDashboardState } from '../pi/extensions/epic/dashboard/projection.ts'
+import { executionInstructions } from '../pi/extensions/epic/verification-runtime.ts'
+import { browserActionContracts } from '../pi/extensions/epic/verification-contract.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import * as fs from 'node:fs/promises'
@@ -1620,7 +1622,7 @@ test('real browser: resize and custom Playwright steps retain measurements and i
       canvas { width: min(100vw, calc(100vh * 4 / 3)); height: auto; }
       input { position: fixed; top: 0; left: 0; }
     </style>
-    <canvas width="800" height="600"></canvas><input type="checkbox" aria-label="Enabled">`)
+    <canvas id="game-container" width="800" height="600"></canvas><input type="checkbox" aria-label="Enabled">`)
   const operation = { signal: new AbortController().signal, remainingMs: () => 5000 }
   const browser = await BrowserExecution.open({ state: { ...f.state, devServer: {
     command: process.execPath, args: [path.resolve('tests/fixtures/acceptance-server.mjs'), String(port)],
@@ -1666,6 +1668,14 @@ test('real browser: resize and custom Playwright steps retain measurements and i
     const artifact = JSON.parse(await fs.readFile(probe.artifact, 'utf8')) as BrowserProbe
     assert.deepEqual(artifact.steps, probe.steps)
     assert.deepEqual(artifact.observations, probe.observations)
+    const examples = await browser.probe(obligation, [
+      browserActionContracts.playwright.example,
+      browserActionContracts.inspect.example,
+      { action: 'inspect', expression: '1' },
+    ], 'resize-invocation', f.dependencies.browserProbeLimits)
+    assert.deepEqual(examples.observations.map(o => o.value), [{ width: 1280 }, true, 1])
+    assert.equal(examples.observations[1].passed, true)
+    assert.equal(examples.observations[2].passed, false)
     const fresh = await browser.probe({
       ...obligation,
       viewportBounds: {
@@ -1693,6 +1703,7 @@ test('real browser: resize and custom Playwright steps retain measurements and i
     )
     assert.deepEqual(await fs.readdir(artifactRoot), before)
     for (const [code, error] of [
+      ['return [1].map(() => document.title)', /document is not defined/],
       ['throw new Error("custom probe failed")', /custom probe failed/],
       ['await page.title();', /must return JSON-serializable/],
       ['const value = {}; value.self = value; return value;', /circular/i],
@@ -3359,7 +3370,7 @@ test('multiple failed obligations in one AC share its three attempts', async t =
   assert.equal(record.report?.criteria[0].status, 'not_met')
 })
 
-for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'write'] as const) {
+for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'write', 'rejected'] as const) {
   test(`broken acceptance command receives one bounded correction (${scenario})`, async t => {
     const f = await fixture(t)
     const obligation = f.plan.obligations[0]
@@ -3375,9 +3386,22 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
       corrections++
       assert.equal(planning.context.maxSubmissions, 1)
       assert.ok(operation.remainingMs() > 0)
+      assert.ok(prompt.includes(executionInstructions))
+      assert.match(prompt, /validate_verification_checks/)
       assert.match(prompt, /Invalid regular expression/)
       assert.ok(prompt.includes(JSON.stringify(broken)))
       assert.ok(prompt.includes(obligation.expected))
+      if (scenario === 'rejected')
+        return {
+          role: 'verification-planner', output: '', stderr: '', stdoutLogPath: 'test', exitCode: 0,
+          acceptancePlan: {
+            exhausted: true,
+            submissions: [{ callId: '1', accepted: false, issues: [{
+              path: 'obligations[0].execution.command', code: 'invalid_shell_syntax',
+              message: 'Unclosed quote in correction.',
+            }] }],
+          },
+        }
       const command = scenario === 'broken' ? 'missing-epic-test-executable' :
         scenario === 'unchanged' ? broken :
         scenario === 'write' ? 'echo bad > candidate.txt && ' + valid : valid
@@ -3398,7 +3422,9 @@ for (const scenario of ['pass', 'fail', 'broken', 'unchanged', 'weakened', 'writ
     assert.equal(record.invocations.filter(i => i.kind === 'repair').length, scenario === 'fail' ? 1 : 0)
     const first = record.cycles[0]
     const artifacts = new Set(first.artifacts.filter(a => a.endsWith('-command.json')))
-    assert.equal(artifacts.size, ['unchanged', 'weakened'].includes(scenario) ? 1 : 2)
+    assert.equal(artifacts.size, ['unchanged', 'weakened', 'rejected'].includes(scenario) ? 1 : 2)
+    if (scenario === 'rejected')
+      assert.match(first.evidence[0].actual, /obligations\[0\]\.execution\.command: Unclosed quote in correction/)
     assert.match(JSON.parse(await fs.readFile([...artifacts][0], 'utf8')).stderr, /Invalid regular expression/)
     if (scenario === 'pass' || scenario === 'fail') {
       assert.equal(first.evidence[0].outcome, scenario)

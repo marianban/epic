@@ -76,7 +76,7 @@ export const browserActionContracts = {
     schema: action('playwright', { code: text }),
     example: {
       action: 'playwright',
-      code: 'await page.mouse.wheel(0, 300); return await page.evaluate(() => ({ scrollY }));',
+      code: 'const selector = "body"; await page.locator(selector).waitFor({ timeout: timeoutMs }); return await page.evaluate(s => ({ width: document.querySelector(s).clientWidth }), selector);',
     },
   },
   inspect: {
