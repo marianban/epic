@@ -132,14 +132,18 @@ flowchart TD
     Inspect -->|Defects and attempts remain| ReviseChecks["Return plan and findings to a fresh Verification Planner session"]
     ReviseChecks --> Submit
     Inspect -->|Review failed or no attempts left| Pause
-    Inspect -->|Approved| Save["Save the approved plan"]
+    Inspect -->|Approved| Save["Save the plan with the approved expectations unchanged"]
     Save --> Implement["Implement the task in the sandbox"]
     Implement --> Verify[["3. Verify and repair"]]
 ```
 
-An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Each criterion can have several obligations, each describing an expected result and how to check it. The extension validates the schema, criterion coverage and supported command and browser syntax locally. The planner can correct these errors in the same session.
+An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Use one obligation for each independently decidable assertion. Keep deterministic checks such as `project_changes`, known automated steps and `viewportBounds` for containment. When layout measurements depend on a future DOM, use `agent_browser` and omit `steps`. Write a short multiline `expected` covering the target, cases, readiness, procedure, measurements, pass rule and evidence per case. Headings are optional. The extension stores the text unchanged through resume.
 
-The read-only Verification Plan Reviewer inspects each locally valid candidate against the approved task, relevant source and available dependency contracts. It checks whether assertions could pass broken behavior or reject a valid solution, and whether browser steps can establish and observe the required state. This review happens before implementation, without running the proposed checks. For dependency installation, the reviewer checks that the plan inspects the resulting installation and lockfile. The Implementer runs the installation command.
+For example, if the task requires centering within two CSS pixels after two stable frames, measure the rendered canvas center relative to the actual viewport. Cite both bounds samples, viewport size and computed offset for each requested resize. Centering alone implies no transient overflow restriction.
+
+The extension validates the schema, criterion coverage and supported command and browser syntax locally. The planner can correct these errors in the same session.
+
+The read-only Verification Plan Reviewer inspects each locally valid candidate against the approved task, relevant source and available dependency contracts. It challenges the proposed measurements with a broken implementation that could pass, such as a canvas centered in a shifted parent. It flags invented requirements, including a separate installation receipt when structured command evidence suffices. If approved context leaves a product decision unresolved, the planner records the alternatives in a `human_only` obligation. This review happens before implementation, without running the proposed checks. For dependency installation, the reviewer checks that the plan inspects the resulting installation and lockfile. The Implementer runs the installation command.
 
 - **Initial review.** The Verification Plan Reviewer inspects every obligation and submits all material blockers together through `submit_acceptance_plan_review`. Each finding identifies an obligation, problem, evidence and required correction. The extension replaces response-local IDs such as `new:1` with stable finding IDs such as `F1.1`.
 - **Revision review.** A fresh Verification Planner receives the rejected candidate and review. The reviewer compares the new candidate with that same history. Required inspection covers added or changed checks, prior open finding targets and remaining checks for criteria that lost an obligation. Unaffected decisions stand unless a change affects them or concrete evidence reveals a missed material defect.
@@ -300,7 +304,9 @@ Generated checks report missing required files and malformed deliverables as fai
 
 ### Browser evidence
 
-For `agent_browser` obligations, an independent Verifier explores through the browser bridge, records observations about the target and performs a self-check. The extension checks Playwright step syntax during plan submission and again before opening a probe page. A syntax error identifies the step for correction in the same session. Each probe that runs records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
+The Verifier receives the approved `expected` text unchanged and chooses selectors and Playwright operations against the running application. For each case it cites evidence IDs and records the target identity, actual inputs, measured values, units, coordinate frame and calculation. For numeric layout checks the Verifier samples consecutive frames in the page when required and uses measured values without optional video frames. It challenges its conclusion in a self-check. The independent Reviewer checks the original rule against the probe steps and raw observations, including whether the probe used rendered CSS bounds or backing dimensions. Missing measurements are inconclusive. Use the existing targeted evidence retry and send persistent gaps to human review.
+
+The extension checks Playwright step syntax during plan submission and again before opening a probe page. A syntax error identifies the step for correction in the same session. Each probe that runs records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
 
 `browser_verify` returns the duration in milliseconds, dimensions and approximate action timings. `browser_video_frames` takes a probe ID and up to 12 distinct millisecond offsets per call. It saves timestamped PNGs alongside the probe without replaying it. The report links to the video and identifies extracted and cited frames.
 

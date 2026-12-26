@@ -65,7 +65,8 @@ import { constructReviewReport, reviewReportMarkdown } from '../pi/extensions/ep
 import { latestTaskRepairRequest } from '../pi/extensions/epic/task-repair-request.ts'
 import { currentVerificationProblems } from '../pi/extensions/epic/verification-problems.ts'
 import { reportVerificationCycle } from '../pi/extensions/epic/verification-report-cycle.ts'
-import { validateBrowserEvidenceAssessment } from '../pi/extensions/epic/browser-evidence-review.ts'
+import { summarizeVerificationCycle } from '../pi/extensions/epic/verification-summary.ts'
+import { browserEvidenceReviewInstructions, validateBrowserEvidenceAssessment } from '../pi/extensions/epic/browser-evidence-review.ts'
 
 const exec = promisify(execFile)
 const realClock: EpicClock = {
@@ -1096,7 +1097,7 @@ test('real browser: verifier corrects a CSS probe without spending an implementa
   const obligation = {
     id: 'layout',
     criterionId: 'T1:AC1',
-    expected: 'The main element has no margin',
+    expected: 'The main element has no margin.\nMeasure each computed side in CSS pixels.\nPass when all four equal zero.',
     method: 'agent_browser' as const,
   }
   f.record.plan = { ...f.plan, obligations: [obligation] }
@@ -1143,6 +1144,17 @@ test('real browser: verifier corrects a CSS probe without spending an implementa
   await runTaskVerification(paused, new AbortController().signal, f.dependencies)
   const after = await f.store.read()
   assert.equal(after.report?.cycle?.activity?.observations, 'reused')
+  assert.equal(after.plan?.obligations[0].expected, obligation.expected)
+  const cycle = after.report?.cycle
+  assert.ok(cycle)
+  assert.equal(cycle.evidence[0].expected, obligation.expected)
+  const summary = summarizeVerificationCycle(cycle)
+  assert.deepEqual(summary.approvedObligations, [obligation])
+  assert.deepEqual(summary.probes?.map(p => p.steps), attempts.map(p => p.steps))
+  const instructions = browserEvidenceReviewInstructions(cycle)
+  assert.match(instructions, /coordinate frame.*probe steps/)
+  assert.match(instructions, /Optional, uncited images or video/)
+  assert.match(instructions, /Review these obligations: layout/)
   assert.equal(after.report?.cycle?.activity?.semantic_review, 'fresh')
   assert.equal(after.report?.cycle?.identity, before.report?.cycle?.identity)
   assert.deepEqual(attempts.map(p => p.observations[0]?.passed), [false, undefined, true])

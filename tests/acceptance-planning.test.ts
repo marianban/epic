@@ -348,12 +348,19 @@ test('planner contract includes valid full-plan, method, and browser action exam
     [...new Set(steps.map((step) => step.action))].sort(),
     expectedActions.sort()
   )
-  assert.match(prompt, /Include useful suggested steps/)
+  assert.match(prompt, /independently decidable assertion/)
+  assert.match(prompt, /Omit viewportBounds unless/)
+  assert.match(prompt, /writing guidance/)
   const browserMethod = methods.find(
     (method) => method.method === 'agent_browser'
   )
   assert.ok(browserMethod)
   assert.equal(Object.hasOwn(browserMethod, 'steps'), false)
+  assert.equal(Object.hasOwn(browserMethod, 'viewportBounds'), false)
+  assert.match(browserMethod.expected, /\nCases: .*1280×720.*375×667/)
+  assert.match(browserMethod.expected, /two consecutive frames/)
+  assert.match(browserMethod.expected, /viewportWidth .*<= 2 CSS pixels/)
+  assert.match(browserMethod.expected, /both bounds samples.*offset per case/)
   assert.match(prompt, /"action":"inspect","expression"/)
   assert.match(prompt, /Call submit_acceptance_plan/)
 })

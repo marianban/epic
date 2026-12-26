@@ -56,27 +56,42 @@ const corrected: AcceptanceReview = {
   ],
 }
 
-test('review receives the execution contract without planner tools', async () => {
+test('review challenges a step-free parent-relative check against viewport centering', async () => {
+  const candidate = structuredClone(previous.plan)
+  candidate.criteria[0].text = 'Center the canvas in the viewport.'
+  candidate.obligations[0].expected =
+    'After the game loads, compare the rendered canvas center with its parent.\nRecord both centers.'
   const task = {
-    id: 'T', title: 'Show A', objective: 'Show A', reason: 'Visible output',
+    id: 'T', title: 'Layout', objective: candidate.criteria[0].text, reason: 'Visible output',
     files: { context: [], expectedChanges: [] }, implementation: [],
-    acceptanceCriteria: previous.plan.criteria.map(c => c.text),
+    acceptanceCriteria: candidate.criteria.map(c => c.text),
     verification: [], manualReviewSteps: [], risks: [], requiredChecks: [], deferredChecks: [],
   }
-  await reviewAcceptancePlan(
-    task, previous.plan, { revision: 1, previous: undefined, resolved: [] },
+  const { review } = await reviewAcceptancePlan(
+    task, candidate, { revision: 1, previous: undefined, resolved: [] },
     'review', async (prompt) => {
       assert.ok(prompt.includes(executionInstructions))
+      assert.ok(prompt.includes(JSON.stringify(candidate)))
+      assert.match(prompt, /observable target.*inputs.*readiness.*measurement conditions.*pass rule.*evidence/)
+      assert.match(prompt, /broken implementation.*shifted parent.*backing width/)
+      assert.match(prompt, /installation receipt.*command evidence/)
+      assert.match(prompt, /human_only decision/)
       assert.match(prompt, /failing operation.*smallest sufficient correction/)
       assert.doesNotMatch(prompt, /validate_verification_checks|validate_shell_command|submit_acceptance_plan\b/)
       return {
         role: 'verification-plan-reviewer', exitCode: 0, output: '', stderr: '', stdoutLogPath: 'review',
         submission: { kind: 'acceptance_plan_review', value: {
-          ...initial, approved: true, findings: [], summary: 'Covered.',
+          ...initial, findings: [{
+            ...finding, id: 'new:1',
+            evidence: 'A shifted parent could pass while the canvas is off center.',
+            requiredFix: 'Compare rendered bounds with the actual viewport center.',
+          }],
         } },
       }
     }
   )
+  assert.equal(review.approved, false)
+  assert.match(review.findings[0].evidence, /shifted parent/)
 })
 
 test('revision scope covers open, changed, added and removed checks while preserving unaffected siblings', () => {

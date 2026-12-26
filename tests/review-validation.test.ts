@@ -158,6 +158,9 @@ test('reviewer prompt reserves manual checks and treats task files as guidance',
     'artifact',
     ['package-lock.json']
   )
+  assert.match(prompt, /approvedObligations expected text.*probe steps.*raw observations/)
+  assert.match(prompt, /coordinate frame and evidence IDs/)
+  assert.match(prompt, /high-DPI backing width.*rendered CSS width/)
   assert.match(prompt, /manual_review_pending/)
   assert.match(prompt, /do not create a finding for the missing observation/)
   assert.match(prompt, /files\.context and files\.expectedChanges/)

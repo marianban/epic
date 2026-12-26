@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import test from 'node:test'
-import { browserExecutableCandidates } from '../pi/extensions/epic/browser-discovery.ts'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { chromium } from 'playwright-core'
+import { resolveEpicConfiguration } from '../pi/extensions/epic/configuration.ts'
+import { createEpicState } from '../pi/extensions/epic/state.ts'
+import { browserVerificationPrompt } from '../pi/extensions/epic/browser-verification-prompt.ts'
+import { runBrowserProbe } from '../pi/extensions/epic/browser-probe.ts'
+import { concludeBrowserProbe } from '../pi/extensions/epic/browser-conclusion.ts'
+import { browserExecutableCandidates, resolveBrowserIdentity } from '../pi/extensions/epic/browser-discovery.ts'
 import {
   startDevServer,
   validateDevServerLaunchSpec,
@@ -292,3 +301,119 @@ for (const exitTiming of ['before cleanup', 'after SIGTERM'] as const) {
     assert.equal(child.killedWith, undefined)
   })
 }
+
+test('step-free centering uses viewport CSS bounds through probe and conclusion', async (t) => {
+  const obligation = {
+    id: 'center',
+    criterionId: 'AC1',
+    method: 'agent_browser' as const,
+    expected:
+      'Center the rendered canvas at 375×667.\nAfter two matching frames, cite both bounds and the horizontal offset in viewport CSS pixels.\nPass within 2 CSS pixels.',
+  }
+  const plan = {
+    version: 1,
+    criterionVersion: 1,
+    obligations: [obligation],
+    criteria: [{ id: 'AC1', text: obligation.expected }],
+  }
+  const prompt = browserVerificationPrompt(plan, [])
+  assert.ok(prompt.includes(JSON.stringify(plan)))
+  assert.match(prompt, /each case cite evidence IDs/)
+  assert.match(prompt, /numeric geometry alone use observation evidence/)
+  assert.match(prompt, /Missing required measurements.*inconclusive/)
+
+  const artifactRoot = await mkdtemp(join(tmpdir(), 'layout-'))
+  t.after(() => rm(artifactRoot, { recursive: true, force: true }))
+  const configuration = await resolveEpicConfiguration(artifactRoot)
+  const { executablePath } = await resolveBrowserIdentity(
+    configuration.checks.browserSmoke.executablePath
+  )
+  const browser = await chromium.launch({ executablePath })
+  t.after(() => browser.close())
+  const run = {
+    obligation,
+    artifactRoot,
+    invocationId: 'verify',
+    identity: 'cycle',
+    attempt: 1,
+    nowMs: Date.now,
+  }
+  const deadline = Date.now() + 15000
+  const probe = await runBrowserProbe({
+    ...run,
+    browser,
+    execution: {
+      ...run,
+      executablePath,
+      maxOutputBytes: configuration.maxOutputBytes,
+      state: createEpicState(
+        artifactRoot,
+        'Layout',
+        new Date().toISOString(),
+        configuration
+      ).domain,
+      operation: {
+        signal: AbortSignal.timeout(15000),
+        remainingMs: () => deadline - Date.now(),
+      },
+    },
+    limits: { maxFrames: 12, maxCaptureDurationMs: 10000 },
+    awaitCancellation: async () => assert.fail('Unexpected cancellation'),
+    monitor: (page, errors) => {
+      page.on('pageerror', (error) => errors.push(error.message))
+    },
+    ready: (page) =>
+      page.setContent(
+        '<canvas width="600" style="display:block;width:300px;margin:auto"></canvas>'
+      ),
+    steps: [
+      { action: 'resize', width: 375, height: 667 },
+      {
+        action: 'observe',
+        expression: `(async () => {
+          const canvas = document.querySelector('canvas')
+          const sample = () => new Promise(resolve => requestAnimationFrame(() => {
+            const {left, width} = canvas.getBoundingClientRect()
+            resolve([innerWidth, innerHeight, left, width, left + width / 2 - innerWidth / 2])
+          }))
+          return [await sample(), await sample()]
+        })()`,
+      },
+    ],
+  })
+  assert.deepEqual(probe.probeErrors, [])
+  const measurement = probe.observations[1]
+  assert.deepEqual(measurement.value, [
+    [375, 667, 37.5, 300, 0],
+    [375, 667, 37.5, 300, 0],
+  ])
+  const evidence = await concludeBrowserProbe({
+    ...run,
+    probes: [probe],
+    conclusion: {
+      obligationId: obligation.id,
+      outcome: 'pass',
+      basis: 'observations',
+      evidenceIds: [measurement.id],
+      explanation: 'Both frames show zero offset at 375×667 CSS pixels.',
+      limitations: [],
+      observations: [{
+        target: 'game canvas',
+        targetIdentity: 'only canvas',
+        evidenceId: measurement.id,
+        property: 'viewport width/height, left, width, offset',
+        value: JSON.stringify(measurement.value) + ' viewport CSS pixels',
+      }],
+      selfCheck: {
+        alternativeExplanation: 'Backing width could distort the offset.',
+        counterEvidence:
+          'The measured width is 300 CSS pixels despite a 600 pixel backing store.',
+        wouldPassIfBroken: false,
+        reasoning:
+          'Both rendered midpoints coincide with the viewport midpoint.',
+      },
+    },
+  })
+  assert.equal(evidence.expected, obligation.expected)
+  assert.equal(evidence.outcome, 'pass')
+})
