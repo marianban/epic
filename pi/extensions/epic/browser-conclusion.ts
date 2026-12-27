@@ -1,3 +1,5 @@
+import { caseProbeDigest } from './browser-case-artifacts.ts'
+import { assertBrowserCases, hasMeasurement } from './browser-case-evidence.ts'
 import { assertViewportPass } from './viewport-bounds.ts'
 import { assertConclusionObservations } from './browser-conclusion-review.ts'
 import * as fs from 'node:fs/promises'
@@ -56,6 +58,7 @@ export async function concludeBrowserProbe(input: {
   const current = input.probes.filter(
     (p) =>
       p.obligationId === input.obligation.id &&
+      p.criterionId === input.obligation.criterionId &&
       p.invocationId === input.invocationId &&
       p.identity === input.identity &&
       p.attempt === input.attempt
@@ -84,7 +87,9 @@ export async function concludeBrowserProbe(input: {
     )
   if (c.outcome !== 'inconclusive' && !c.evidenceIds.length)
     throw new Error('Pass/fail/likely-fail conclusions require recorded evidence.')
+  assertBrowserCases(input.obligation, c, current)
   if (c.outcome === 'pass') {
+    const caseCitations = new Set(c.caseResults?.flatMap(item => item.evidence.map(ref => ref.evidenceId)))
     if (
       input.probes.some(
         (p) =>
@@ -99,7 +104,8 @@ export async function concludeBrowserProbe(input: {
     if (
       cited.some(
         (p) =>
-          p.probeErrors.length || p.observations.some((o) => o.passed === false)
+          p.probeErrors.length || p.observations.some((o) => o.passed === false &&
+            (!input.obligation.specification || caseCitations.has(o.id)))
       )
     )
       throw new Error(
@@ -107,21 +113,7 @@ export async function concludeBrowserProbe(input: {
       )
   }
   if (c.outcome === 'pass' || c.outcome === 'likely-fail') {
-    const meaningful = cited.some(
-      (p) =>
-        p.images.some((i) => ids.has(i.id)) ||
-        p.observations.some((o) => {
-          if (!ids.has(o.id) || o.kind === 'fixture') return false
-          const step = p.steps[o.stepIndex]
-          if (step?.action === 'visible') return false
-          if (
-            step?.action === 'inspect' &&
-            /^\s*(?:true|\(true\))\s*;?\s*$/.test(step.expression)
-          )
-            return false
-          return true
-        })
-    )
+    const meaningful = cited.some(probe => c.evidenceIds.some(id => hasMeasurement(probe, id)))
     if (!meaningful)
       throw new Error(
         'A pass or likely-fail must cite measured observations or images; probe completion, fixtures, visibility, and inspect:true alone do not establish behavior.'
@@ -159,6 +151,7 @@ export async function concludeBrowserProbe(input: {
     input.artifactRoot,
     `${conclusion.id}-conclusion.json`
   )
+  const attachments = cited.flatMap(browserProbeArtifacts)
   const result: AcceptanceEvidence = {
     obligationId: input.obligation.id,
     criterionId: input.obligation.criterionId,
@@ -169,7 +162,7 @@ export async function concludeBrowserProbe(input: {
     ...(c.gap ? { gap: c.gap } : {}),
     method: 'agent_browser',
     artifacts: [artifact],
-    attachments: cited.flatMap(browserProbeArtifacts),
+    attachments,
     identity: input.identity,
     attempt: input.attempt,
     conclusion,
@@ -181,6 +174,7 @@ export async function concludeBrowserProbe(input: {
     ),
   }
   // The conclusion and all referenced runtime records remain immutable on disk.
-  await fs.writeFile(artifact, JSON.stringify(result, null, 2), { flag: 'wx' })
+  const record = input.obligation.specification ? { ...result, specification: input.obligation.specification, probeDigest: await caseProbeDigest(cited, c.evidenceIds, attachments) } : result
+  await fs.writeFile(artifact, JSON.stringify(record, null, 2), { flag: 'wx' })
   return result
 }

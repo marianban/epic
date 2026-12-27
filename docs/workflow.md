@@ -137,7 +137,7 @@ flowchart TD
     Implement --> Verify[["3. Verify and repair"]]
 ```
 
-An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Use one obligation for each independently decidable assertion. Keep deterministic checks such as `project_changes`, known automated steps and `viewportBounds` for containment. When layout measurements depend on a future DOM, use `agent_browser` and omit `steps`. Write a short multiline `expected` covering the target, cases, readiness, procedure, measurements, pass rule and evidence per case. Headings are optional. The extension stores the text unchanged through resume.
+An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Use one obligation for each independently decidable assertion. Keep deterministic checks such as `project_changes`, known automated steps and `viewportBounds` for containment. When layout measurements depend on a future DOM, use `agent_browser` and omit `steps`. Write the pass rule in `expected`. Use `specification` for the target, setup, named cases and inputs, procedure, and evidence keys required for every case. The approved plan and checkpoint retain these fields. Existing prose plans use their approved text.
 
 For example, if the task requires centering within two CSS pixels after two stable frames, measure the rendered canvas center relative to the actual viewport. Cite both bounds samples, viewport size and computed offset for each requested resize. Centering alone implies no transient overflow restriction.
 
@@ -148,7 +148,7 @@ The read-only Verification Plan Reviewer inspects each locally valid candidate a
 - **Initial review.** The Verification Plan Reviewer inspects every obligation and submits all material blockers together through `submit_acceptance_plan_review`. Each finding identifies an obligation, problem, evidence and required correction. The extension replaces response-local IDs such as `new:1` with stable finding IDs such as `F1.1`.
 - **Revision review.** A fresh Verification Planner receives the rejected candidate and review. The reviewer compares the new candidate with that same history. Required inspection covers added or changed checks, prior open finding targets and remaining checks for criteria that lost an obligation. Unaffected decisions stand unless a change affects them or concrete evidence reveals a missed material defect.
 - **Reconciliation.** Every previously open ID needs current evidence and an explicit open or resolved disposition. Open findings keep their IDs and updated feedback. New and reopened findings require justification on revisions. Reopened defects reuse their resolved IDs. Approval requires no outstanding blockers. Invalid submissions receive tool validation feedback.
-- **History.** Each `acceptance_plan_reviewed` event records the scope, verdict, findings and reconciliation. The revision starts at 1 for each criterion version and counts reviewed candidates only. After each rejection the task ledger saves the latest reviewed candidate, open findings and resolved findings. Local validation failures and empty retries leave this history unchanged. Resume continues the revision with the same finding IDs. Approval clears the pending review and saves the approved plan for reuse. Revising the criteria starts a new review.
+- **History.** Each `acceptance_plan_reviewed` event records the scope, verdict, findings and reconciliation. The revision starts at 1 for each criterion version and counts reviewed candidates only. After each rejection the task ledger saves the latest reviewed candidate, open findings and resolved findings. Local validation failures and empty retries leave this history unchanged. When a session ends with a local rejection, the ledger separately saves the latest rejected tool arguments and field errors. The next completed review or a criteria change clears that draft. Resume continues the revision with the same finding IDs. Approval clears the pending review and saves the approved plan for reuse. Revising the criteria starts a new review.
 - Local corrections and semantic revisions share `1 + maxAcceptancePlanRepairs` planner submissions per batch, including calls Pi rejects before execution. The default allows **4 repairs** (**5 total submissions**). Review and planning use their agent timeouts and leave the verification budget untouched.
 - If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria and any pending review feedback. By default, `maxAcceptancePlanRetries` allows **2 retries** for empty sessions across the batch. Setting it to `0` disables these retries. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
@@ -180,7 +180,7 @@ flowchart TD
     Evidence --> Source["Review selected source questions in one read-only invocation when due"]
     Source --> Complete{"Required suites executed?"}
     Complete -->|No| Results
-    Complete -->|Yes| Review["Review implementation, change scope and raw evidence independently"]
+    Complete -->|Yes| Review["Inspect implementation, change scope and each planned case against raw evidence"]
     Review --> Aggregate["Aggregate independent verdicts and evidence"]
     Aggregate --> Queue[["3.1 Process repair queue"]]
     Queue --> Results[["4. Review the results"]]
@@ -189,7 +189,7 @@ flowchart TD
 1. **Run required checks.** Fast checks run before full checks. A failed check remains blocking for acceptance while other checks run. Deferred checks run at the end of the epic.
 2. **Check browser readiness.** When `browser-smoke` or a browser scenario requires it, the extension starts the declared development server and browser, checks readiness and runtime errors, then closes both after browser verification.
 3. **Collect acceptance evidence.** The initial pass covers all planned criteria even if one fails. It collects [project changes](#project-changes) and runs typed checks, scripted browser scenarios and independent browser probes. The Reviewer then answers [source questions](#source-review) separately. Human-only obligations wait for your review.
-4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The Reviewer calls `submit_review` for semantic review or `submit_browser_evidence_review` for replacement evidence. Each invocation exposes only its own submission tool and allows two corrections. The reviewer can report incomplete inspection and limitations. The extension combines open findings, required checks and criterion results into a work queue.
+4. **Review independently.** The Reviewer inspects the implementation and compares browser conclusions with raw evidence. The Reviewer calls `submit_review` for semantic review or `submit_browser_evidence_review` for structured cases and replacement browser evidence. Each structured case cites current probe and measurement or image IDs for its evidence keys. Independent inspection checks the actual operations, inputs, readiness, target, units and calculations. A disputed or uninspected case goes back to verification. A supported failing case enters implementation repair even when another case is blocked. The report lists each case with its expected rule, observed values, citations, inspection and gaps after recovery as well. Each invocation exposes only its own submission tool and allows two corrections. The reviewer can report incomplete inspection and limitations. The extension combines open findings, required checks and criterion results into a work queue.
 
 ### 3.1 Process repair queue
 
@@ -304,6 +304,10 @@ Generated checks report missing required files and malformed deliverables as fai
 
 ### Browser evidence
 
+The evidence reviewer receives the exact approved obligation and case ID pairs. It records inspected obligations separately and submits `caseInspections: []` when no structured cases exist. Probe IDs identify executions and cannot substitute for case IDs.
+
+For a structured obligation, `browser_conclude` requires one `caseResults` entry for each local case ID. Each entry supplies an outcome and evidence records that map a named key to a probe ID, a measurement or image ID, and the matching observation property. A key can have several records. A blocked case describes its gap. The runtime checks the approved specification, conclusion, probe records and cited image content again at acceptance. Checkpoint recovery validates those artifacts and retains the case inspections with their original verification attempt.
+
 The Verifier receives the approved `expected` text unchanged and chooses selectors and Playwright operations against the running application. For each case it cites evidence IDs and records the target identity, actual inputs, measured values, units, coordinate frame and calculation. For numeric layout checks the Verifier samples consecutive frames in the page when required and uses measured values without optional video frames. It challenges its conclusion in a self-check. The independent Reviewer checks the original rule against the probe steps and raw observations, including whether the probe used rendered CSS bounds or backing dimensions. Missing measurements are inconclusive. Use the existing targeted evidence retry and send persistent gaps to human review.
 
 The extension checks Playwright step syntax during plan submission and again before opening a probe page. A syntax error identifies the step for correction in the same session. Each probe that runs records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
@@ -316,7 +320,9 @@ Read the current report, including any pending final task pass and why it stoppe
 
 ```mermaid
 flowchart TD
-    Read["Read the current report"] --> Report{"Any listed failures?"}
+    Read["Read the current report"] --> Interrupted{"Reviewer interrupted?"}
+    Interrupted -->|Yes| Time
+    Interrupted -->|No| Report{"Any listed failures?"}
     Report -->|Yes| Failures["Failure Review Steps"]
     Report -->|No| Manual["Manual Review Steps"]
     Failures -->|All pass and final pass pending| Time
@@ -344,6 +350,7 @@ The dashboard selects the action based on the current report and your decisions.
 
 | Button | Effect |
 | --- | --- |
+| **Resume verification (+15 minutes)** | A browser evidence or semantic review stopped before completion. Resume within existing repair limits. The checkpoint defers checklists until review finishes and preserves earlier findings in the report. |
 | **Continue (request fixes)** | Requests repairs for remaining actionable failures, including likely failures, or failed manual steps. Adds one attempt per repair item and 15 minutes. |
 | **Continue (+15 minutes)** | Resumes unfinished work with existing repair and infrastructure limits. Appears when time runs out with work pending and no failed manual steps, or when a final task pass is pending without actionable repairs. |
 | **Continue (complete failure review)** or **Continue (complete manual review)** | Finish the indicated checklist to proceed. |
@@ -381,7 +388,7 @@ Use `/epic-status` to identify the current stage. Read the diagnostics, address 
 | --- | --- |
 | Package setup before run creation | Fix configuration, dependencies or npm access and retry `/epic <epic>`. |
 | Scouting, planning, revision, approval, decomposition or plan checkpoint | Use `/epic-resume` to retry the failed operation. |
-| Acceptance planning | Use `/epic-resume` to reset both retry and repair allowances. The new planner session revises the last saved rejection for these criteria. Without a saved candidate it starts with an initial review. |
+| Acceptance planning | Use `/epic-resume` to reset both retry and repair allowances. The new planner corrects the latest locally rejected draft using its validation errors and any outstanding review findings. Without a saved draft it revises the last reviewed candidate, if available. Only reviewed candidates count toward the review revision. |
 | Escalated task | Use `/epic-resume` to retry task execution. |
 | Results review | `/epic-resume` uses the remaining allowance. It continues queued work or starts fresh full verification if the queue finished. Use the dashboard to grant more time or attempts. |
 | Interrupted repair | Ordinary resume does not repeat it. An explicit extension allows a fresh attempt within the limit. A completed repair resumes at verification. |

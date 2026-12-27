@@ -1,3 +1,4 @@
+import { reviewedCaseEvidence } from './browser-case-review.ts'
 import { repairUsage } from './repair-allowance.ts'
 import { repairInstructions } from './verification-schedule.ts'
 import type {
@@ -23,7 +24,7 @@ export function repairDiagnosis(
       return []
     const evidence = c.evidence.filter(
       (e) => e.criterionId === item.criterionId
-    )
+    ).map(e => reviewedCaseEvidence(c, e))
     const checks = [c.fast, c.full].flatMap(
       (s) =>
         s?.checks.filter((check) => 'check:' + check.name === item.id) ?? []

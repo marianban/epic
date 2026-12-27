@@ -180,7 +180,7 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
     },
     reviewEvidence: async (current, cycle) => ({
       state: current, result: { passed: true, summary: 'Evidence independently inspected', acceptanceCriteria: [], reconciliation: [], findings: [] },
-      inspectedObligationIds: cycle.evidence.filter(e => e.method === 'agent_browser' && e.conclusion).map(e => e.obligationId), limitations: [],
+      caseInspections: [], inspectedObligationIds: cycle.evidence.filter(e => e.method === 'agent_browser' && e.conclusion).map(e => e.obligationId), limitations: [],
     }),
     repair: async (current) => {
       const saved = await store.read()
@@ -1151,10 +1151,11 @@ test('real browser: verifier corrects a CSS probe without spending an implementa
   const summary = summarizeVerificationCycle(cycle)
   assert.deepEqual(summary.approvedObligations, [obligation])
   assert.deepEqual(summary.probes?.map(p => p.steps), attempts.map(p => p.steps))
-  const instructions = browserEvidenceReviewInstructions(cycle)
+  const instructions = browserEvidenceReviewInstructions(cycle, 'focused')
   assert.match(instructions, /coordinate frame.*probe steps/)
   assert.match(instructions, /Optional, uncited images or video/)
   assert.match(instructions, /Review these obligations: layout/)
+  assert.match(instructions, /Return caseInspections: \[\]/)
   assert.equal(after.report?.cycle?.activity?.semantic_review, 'fresh')
   assert.equal(after.report?.cycle?.identity, before.report?.cycle?.identity)
   assert.deepEqual(attempts.map(p => p.observations[0]?.passed), [false, undefined, true])
@@ -2888,8 +2889,8 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
         response.result.acceptanceCriteria.push({ criterion: 'T1:AC1', status: 'met', evidence: 'Changes are in scope.' })
         if (args[1].kind !== 'targeted') return response
         return outcome === 'combined'
-          ? { ...response, inspectedObligationIds: ['layout'], limitations: [] }
-          : { ...response, inspectedObligationIds: [], limitations: ['Cannot inspect layout'] }
+          ? { ...response, caseInspections: [], inspectedObligationIds: ['layout'], limitations: [] }
+          : { ...response, caseInspections: [], inspectedObligationIds: [], limitations: ['Cannot inspect layout'] }
       }
     }
     f.record.infrastructureLimit = 0
@@ -2932,8 +2933,8 @@ for (const outcome of ['pass', 'unavailable', 'uninspected', 'unsupported', 'def
       if (outcome === 'unavailable') throw new Error('Reviewer unavailable')
       const assessed = await review(...args)
       assert.doesNotThrow(() => validateBrowserEvidenceAssessment(assessed, args[1]))
-      assert.throws(() => validateBrowserEvidenceAssessment({ ...assessed, inspectedObligationIds: ['unknown'] }, args[1]), /inspection coverage/)
-      assert.throws(() => validateBrowserEvidenceAssessment({ ...assessed, inspectedObligationIds: ['layout', 'layout'] }, args[1]), /inspection coverage/)
+      assert.throws(() => validateBrowserEvidenceAssessment({ ...assessed, inspectedObligationIds: ['unknown'] }, args[1]), /Unknown inspected obligation ID.*layout/)
+      assert.throws(() => validateBrowserEvidenceAssessment({ ...assessed, inspectedObligationIds: ['layout', 'layout'] }, args[1]), /Duplicate inspected obligation ID.*layout/)
       if (outcome === 'uninspected') return { ...assessed, inspectedObligationIds: [], limitations: ['Cannot open cited image'] }
       if (outcome === 'unsupported') return { ...assessed, limitations: ['The cited observation does not establish the claim'] }
       if (outcome === 'defect') return { ...assessed, result: { ...assessed.result, passed: false, findings: [{
@@ -4197,4 +4198,326 @@ test('resuming an interrupted group excludes a dismissed secondary finding', asy
   assert.equal(resumed.invocations[1].additionalRepairIds, undefined)
   assert.equal(resumed.invocations[1].completed, true)
   assert.equal(resumed.report?.readiness, 'verified')
+})
+
+for (const scenario of [
+  'centered',
+  'duplicate viewport',
+  'uninspected',
+  'backing width',
+  'mobile blocked',
+  'mobile defect',
+  'defect and gap',
+] as const) {
+  test(`structured case report and repair routing after checkpoint recovery: ${scenario}`, async (t) => {
+    const f = await fixture(t, scenario === 'mobile defect' ? 1 : 0)
+    const port = await availablePort()
+    const html =
+      '<style>canvas{display:block;width:300px;margin:auto}@media(width:1024px){canvas{transform:translateX(3px)}}@media(max-width:500px){canvas{transform:translateX(VARpx)}}</style><main>Playable</main><canvas width="600"></canvas>'
+    const file = path.join(f.root, 'counter.html')
+    await fs.writeFile(
+      file,
+      html.replace('VAR', scenario.includes('defect') ? '3' : '0')
+    )
+    const state = {
+      ...f.state,
+      devServer: {
+        command: process.execPath,
+        args: [
+          path.resolve('tests/fixtures/acceptance-server.mjs'),
+          String(port),
+        ],
+        url: `http://127.0.0.1:${port}/`,
+        readySelector: 'main',
+      },
+    }
+    const spec = {
+      target: 'Single canvas',
+      setup: 'Wait for Playable',
+      cases: [
+        { id: 'desktop', input: '1280×720' },
+        { id: 'mobile', input: '375×667' },
+      ],
+      procedure: ['Measure rendered center in CSS pixels'],
+      evidence: ['offsetPx'],
+    }
+    const obligation = {
+      id: 'layout',
+      criterionId: 'T1:AC1',
+      method: 'agent_browser' as const,
+      expected: 'Absolute horizontal offset <= 2 CSS pixels.',
+      specification: spec,
+    }
+    f.record.plan = { ...f.plan, obligations: [obligation] }
+    f.record.infrastructureLimit = 0
+    await f.store.write(f.record)
+    f.dependencies.explore = async (_state, _plan, operation) => {
+      assert.ok(operation.bridge)
+      const { url, token } = operation.bridge
+      const post = async (endpoint: string, body: unknown) => {
+        const response = await fetch(new URL(endpoint, url), {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
+        })
+        const content = await response.text()
+        assert.equal(response.status, 200, content)
+        return JSON.parse(content)
+      }
+      const c: import('../pi/extensions/epic/browser-evidence-types.ts').BrowserConclusion =
+        {
+          obligationId: 'layout',
+          outcome: 'pass',
+          basis: 'observations',
+          explanation: 'Measured offset after resize.',
+          limitations: [],
+          observations: [],
+          evidenceIds: [],
+          separateExecutions: 'Each case repeats setup on a fresh page.',
+          selfCheck: {
+            alternativeExplanation: 'Wrong geometry or viewport',
+            counterEvidence:
+              'Inspect the recorded viewport and bounds operation',
+            wouldPassIfBroken: false,
+            reasoning: 'Offset measures horizontal displacement.',
+          },
+        }
+      const results: NonNullable<typeof c.caseResults> = []
+      for (const item of spec.cases) {
+        const mobile = item.id === 'mobile'
+        if (
+          (mobile && scenario === 'mobile blocked') ||
+          (!mobile && scenario === 'defect and gap')
+        ) {
+          results.push({
+            caseId: item.id,
+            outcome: 'inconclusive',
+            gap: 'Viewport unavailable',
+            evidence: [],
+          })
+          continue
+        }
+        const narrow = mobile && scenario !== 'duplicate viewport'
+        const width =
+          mobile && scenario === 'backing width'
+            ? 'canvas.width'
+            : 'bounds.width'
+        const { probe }: BrowserProbeResponse = await post('/scenario', {
+          obligationId: 'layout',
+          steps: [
+            { action: 'resize', width: 1024, height: 768 },
+            {
+              action: 'observe',
+              expression:
+                "document.querySelector('canvas').getBoundingClientRect().left + 150 - innerWidth / 2",
+            },
+            {
+              action: 'inspect',
+              expression:
+                "Math.abs(document.querySelector('canvas').getBoundingClientRect().left + 150 - innerWidth / 2) <= 2",
+            },
+            { action: 'text', selector: 'main', value: 'Playable' },
+            {
+              action: 'resize',
+              width: narrow ? 375 : 1280,
+              height: narrow ? 667 : 720,
+            },
+            {
+              action: 'observe',
+              expression: `(() => {const canvas=document.querySelector('canvas'), bounds=canvas.getBoundingClientRect();return Math.abs(bounds.left+${width}/2-innerWidth/2)})()`,
+            },
+          ],
+        })
+        assert.equal(probe.observations[1].value, 3)
+        assert.equal(probe.observations[2].passed, false)
+        const record = probe.observations.at(-1)
+        assert.ok(record && typeof record.value === 'number')
+        c.evidenceIds.push(record.id)
+        c.observations.push({
+          target: 'canvas',
+          targetIdentity: 'single canvas',
+          evidenceId: record.id,
+          property: 'offset',
+          value: record.value + ' CSS px',
+        })
+        results.push({
+          caseId: item.id,
+          outcome: record.value > 2 ? 'fail' : 'pass',
+          evidence: [
+            {
+              key: 'offsetPx',
+              probeId: probe.id,
+              evidenceId: record.id,
+              property: 'offset',
+            },
+          ],
+        })
+      }
+      c.caseResults = results
+      c.outcome = results.some((r) => r.outcome === 'fail')
+        ? 'fail'
+        : results.some((r) => r.gap)
+          ? 'inconclusive'
+          : 'pass'
+      if (c.outcome === 'inconclusive') c.gap = 'blocked'
+      await post('/conclude', { obligationId: 'layout', conclusion: c })
+    }
+    const inspect = (
+      cycle: Parameters<typeof f.dependencies.reviewEvidence>[1]
+    ) => ({
+      inspectedObligationIds: ['layout'],
+      limitations: [],
+      caseInspections: (cycle.evidence[0].conclusion?.caseResults ?? [])
+        .filter(
+          (item) => scenario !== 'uninspected' || item.caseId !== 'mobile'
+        )
+        .map((item) => {
+          const probe = cycle.probes?.find(
+            (p) => p.id === item.evidence[0]?.probeId
+          )
+          const step = probe?.steps.at(-1)
+          const backing =
+            step?.action === 'observe' &&
+            step.expression.includes('canvas.width')
+          const wrongViewport =
+            item.caseId === 'mobile' &&
+            probe &&
+            probe.observations.at(-1)?.viewport?.width !== 375
+          return {
+            obligationId: 'layout',
+            caseId: item.caseId,
+            status:
+              backing || wrongViewport
+                ? ('disputed' as const)
+                : ('supported' as const),
+            reasoning: backing
+              ? 'Used backing width'
+              : wrongViewport
+                ? 'Repeated desktop viewport'
+                : (item.gap ??
+                  'Rendered offset under the requested conditions'),
+          }
+        }),
+    })
+    const review = f.dependencies.review
+    f.dependencies.review = async (...args) => ({
+      ...(await review(...args)),
+      ...inspect(args[1]),
+    })
+    const focused = f.dependencies.reviewEvidence
+    f.dependencies.reviewEvidence = async (...args) => ({
+      ...(await focused(...args)),
+      ...inspect(args[1]),
+    })
+    const repair = f.dependencies.repair
+    f.dependencies.repair = async (...args) => {
+      await fs.writeFile(file, html.replace('VAR', '0'))
+      return repair(...args)
+    }
+    const interrupted = new AbortController()
+    const paused = await runTaskVerification(state, interrupted.signal, {
+      ...f.dependencies,
+      review: async () => {
+        interrupted.abort(new Error('Interrupt before case inspection'))
+        throw interrupted.signal.reason
+      },
+    })
+    const before = await f.store.read()
+    assert.deepEqual(before.cycles[0].plan?.obligations[0].specification, spec)
+    const instructions = browserEvidenceReviewInstructions(before.cycles[0], 'combined')
+    assert.ok(instructions.includes(JSON.stringify(spec.cases.map(item => ({
+      obligationId: 'layout', caseId: item.id,
+    })))))
+    assert.equal(
+      before.cycles[0].evidence[0].conclusion?.caseResults?.length,
+      2
+    )
+    await runTaskVerification(
+      paused,
+      new AbortController().signal,
+      f.dependencies
+    )
+    const saved = await f.store.read()
+    const report = saved.report
+    assert.ok(report)
+    assert.equal(saved.cycles[0].activity?.observations, 'reused')
+    assert.deepEqual(
+      saved.cycles[0].evidence[0].conclusion,
+      before.cycles[0].evidence[0].conclusion
+    )
+    assert.equal(report.usage.repairs, scenario === 'mobile defect' ? 1 : 0)
+    const markdown = reviewReportMarkdown(
+      report,
+      path.join(f.root, 'report.md')
+    )
+    assert.match(
+      markdown,
+      /Case desktop .*Expected: Absolute horizontal offset/
+    )
+    assert.match(markdown, /Case mobile /)
+    assert.match(
+      markdown,
+      /offsetPx: single canvas, offset = .* CSS px \(probe .*, evidence /
+    )
+    if (['uninspected', 'backing width', 'duplicate viewport'].includes(scenario))
+      assert.ok(report.unresolved.includes('review:evidence:layout:mobile'))
+    if (scenario === 'mobile defect') {
+      assert.match(markdown, /Case mobile .*fail/)
+      assert.match(markdown, /offset = 3 CSS px/)
+    }
+    if (scenario === 'centered' || scenario === 'mobile defect')
+      assert.equal(report.readiness, 'verified')
+    else if (scenario === 'defect and gap') {
+      assert.equal(report.readiness, 'issues_remaining')
+      assert.match(markdown, /Case mobile .*fail/)
+      assert.match(markdown, /3 CSS px/)
+      assert.match(markdown, /Gap: Viewport unavailable/)
+    } else {
+      assert.equal(report.readiness, 'needs_manual_confirmation')
+      assert.match(
+        markdown,
+        scenario === 'mobile blocked'
+          ? /Gap: Viewport unavailable/
+          : scenario === 'uninspected'
+            ? /missing independent inspection|missing inspection/
+            : scenario === 'backing width'
+              ? /disputed — Used backing width/
+              : /disputed — Repeated desktop viewport/
+      )
+    }
+  })
+}
+
+test('interrupted evidence review resumes before asking for fixes to earlier findings', async t => {
+  const f = await pendingFinalFixture(t)
+  const record = await f.store.read()
+  const report = record.report
+  assert.ok(report?.cycle?.activity)
+  report.usage.remainingMs = 10000
+  report.cycle.completed = false
+  report.cycle.activity.evidence_review = 'interrupted'
+  report.cycle.problems = [{ stage: 'evidence_review', obligationIds: ['good'], message: 'Reviewer submission rejected' }]
+  assert.equal(canRepairReviewedTask(record), true)
+  const dashboard = () => projectDashboardState({
+    domain: f.state,
+    metadata: { epicId: f.state.epicId, createdAt: realClock.now(), updatedAt: realClock.now() },
+    boundary: { stage: 'awaiting_task_review', wait: 'awaiting-human' },
+    events: [], agentProfiles: [], verificationRecord: record,
+  }).actionRequired
+  const checkpoint = dashboard()
+  assert.equal(checkpoint?.title, 'Verification interrupted')
+  assert.equal(checkpoint?.verificationStatus, 'Reviewer submission rejected')
+  assert.equal(checkpoint?.failureReviewItems, undefined)
+  assert.equal(checkpoint?.manualReview, undefined)
+  assert.equal(checkpoint?.manualReviewSteps, undefined)
+  assert.equal(checkpoint?.actions[0].submissionKind, 'verify')
+  assert.equal(checkpoint?.actions[0].manualReview?.reportId, report.id)
+  assert.equal(checkpoint?.actions[1].label, 'Review history')
+  const markdown = reviewReportMarkdown(report, '/run/reviews/acceptance.md')
+  assert.match(markdown, /Verification interrupted/)
+  assert.doesNotMatch(markdown, /Continue \(request fixes\)/)
+  report.cycle.activity.evidence_review = 'fresh'
+  report.cycle.completed = true
+  assert.equal(dashboard()?.actions[0].submissionKind, 'grant')
+  assert.equal(dashboard()?.failureReviewItems?.length, 1)
 })

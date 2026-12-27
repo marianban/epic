@@ -8,6 +8,7 @@ import { validateCaptureBudget } from '../pi/extensions/epic/browser-capture.ts'
 import { validateBrowserStep } from '../pi/extensions/epic/verification-plan.ts'
 import { validateAcceptanceEvidence } from '../pi/extensions/epic/acceptance-validation.ts'
 import type {
+  BrowserCaseResult,
   BrowserConclusion,
   BrowserProbe,
 } from '../pi/extensions/epic/browser-evidence-types.ts'
@@ -486,4 +487,217 @@ test('viewport pass preserves transient overflow and enforces the approved obser
   await assert.rejects(f.conclude(f.conclusion), /immediate and settled/)
   f.options.obligation.viewportBounds = { ...bounds, temporaryOverflow: 'forbidden' }
   await assert.rejects(f.conclude(f.conclusion), /exceeds the approved tolerance/)
+})
+
+test('structured cases bind named observations to fresh immutable probe records', async (t) => {
+  const f = await fixture(t)
+  f.options.obligation.specification = {
+    target: 'Paddle',
+    setup: 'Wait until playable',
+    cases: [
+      { id: 'desktop', input: 'Desktop' },
+      { id: 'mobile', input: 'Mobile' },
+    ],
+    procedure: ['Measure position'],
+    evidence: ['position'],
+  }
+  f.probe.artifact = path.join(f.root, 'movement-probe.json')
+  await fs.writeFile(f.probe.artifact, JSON.stringify(f.probe))
+  const ref = (id: string) => ({
+    key: 'position',
+    probeId: 'probe',
+    evidenceId: id,
+    property: 'x',
+  })
+  const c: BrowserConclusion = {
+    ...f.conclusion,
+    caseResults: [
+      {
+        caseId: 'desktop',
+        outcome: 'pass',
+        evidence: [ref('before'), ref('after')],
+      },
+      { caseId: 'mobile', outcome: 'pass', evidence: [ref('after')] },
+    ],
+  }
+  const result = await f.conclude(c)
+  const plan = {
+    version: 1,
+    criterionVersion: 1,
+    criteria: [{ id: 'AC1', text: 'Movement' }],
+    obligations: [f.options.obligation],
+  }
+  const validate = () =>
+    validateAcceptanceEvidence([result], plan, 'cycle', 1, f.root)
+  assert.deepEqual((await validate()).problems, [])
+  assert.ok(c.caseResults)
+  const spec = f.options.obligation.specification
+  spec.cases[0].input = 'Changed input'
+  assert.match((await validate()).problems.join(' '), /specification differs/)
+  spec.cases[0].input = 'Desktop'
+  const [desktop, mobile] = c.caseResults
+  for (const [cases, pattern] of [
+    [[desktop], /Missing case results: mobile/],
+    [[desktop, desktop], /Duplicate or unknown case desktop/],
+    [[desktop, { ...mobile, caseId: 'tablet' }], /unknown case tablet/],
+    [
+      [desktop, { ...mobile, evidence: [] }],
+      /mobile lacks required evidence: position/,
+    ],
+    [
+      [
+        desktop,
+        { ...mobile, evidence: [{ ...ref('after'), probeId: 'prior' }] },
+      ],
+      /Case mobile/,
+    ],
+    [
+      [
+        desktop,
+        { ...mobile, evidence: [{ ...ref('after'), property: 'viewport' }] },
+      ],
+      /Case mobile/,
+    ],
+  ] satisfies [BrowserCaseResult[], RegExp][])
+    await assert.rejects(f.conclude({ ...c, caseResults: cases }), pattern)
+  const blocked = {
+    ...desktop,
+    outcome: 'inconclusive' as const,
+    gap: 'Desktop unavailable',
+    evidence: [],
+  }
+  await assert.rejects(
+    f.conclude({ ...c, caseResults: [blocked, mobile] }),
+    /disagrees/
+  )
+  assert.equal(
+    (
+      await f.conclude({
+        ...c,
+        outcome: 'inconclusive',
+        gap: 'blocked',
+        caseResults: [blocked, mobile],
+      })
+    ).outcome,
+    'inconclusive'
+  )
+  assert.equal(
+    (
+      await f.conclude({
+        ...c,
+        outcome: 'fail',
+        caseResults: [blocked, { ...mobile, outcome: 'fail' }],
+      })
+    ).outcome,
+    'fail'
+  )
+  const suspectedFailure = {
+    contradiction: 'Unexpected movement',
+    uncertainty: 'Possible input delay',
+    confirmationCheck: 'Measure delivery time',
+  }
+  await assert.rejects(
+    f.conclude({
+      ...c,
+      outcome: 'likely-fail',
+      suspectedFailure,
+      caseResults: [blocked, { ...mobile, outcome: 'likely-fail' }],
+    }),
+    /requires suspectedFailure/
+  )
+  assert.equal(
+    (
+      await f.conclude({
+        ...c,
+        outcome: 'likely-fail',
+        suspectedFailure,
+        caseResults: [
+          blocked,
+          { ...mobile, outcome: 'likely-fail', suspectedFailure },
+        ],
+      })
+    ).outcome,
+    'likely-fail'
+  )
+  for (const corrupt of [
+    { ...f.probe, attempt: 0 },
+    {
+      ...f.probe,
+      observations: f.probe.observations.map((o) => ({ ...o, value: 1000 })),
+    },
+    {
+      ...f.probe,
+      observations: f.probe.observations.map((o) => ({
+        ...o,
+        kind: 'fixture',
+      })),
+    },
+  ]) {
+    await fs.writeFile(f.probe.artifact, JSON.stringify(corrupt))
+    assert.match(
+      (await validate()).problems.join(' '),
+      /stale probe|current probe|differ from the measurements/
+    )
+  }
+})
+
+test('structured image observations bind the cited pixels at acceptance', async (t) => {
+  const f = await fixture(t)
+  const obligation = f.options.obligation
+  obligation.specification = {
+    target: 'Paddle',
+    setup: 'Start the game',
+    cases: [{ id: 'playing', input: 'Start playing' }],
+    procedure: ['Inspect the paddle'],
+    evidence: ['position'],
+  }
+  const imagePath = path.join(f.root, 'frame.png')
+  await fs.writeFile(imagePath, 'original fixture pixels')
+  f.probe.artifact = path.join(f.root, 'playing-probe.json')
+  f.probe.images = [
+    { id: 'screen', width: 320, height: 200, timestamp: 25, path: imagePath },
+  ]
+  await fs.writeFile(f.probe.artifact, JSON.stringify(f.probe))
+  const result = await f.conclude({
+    ...f.conclusion,
+    basis: 'visual',
+    evidenceIds: ['screen'],
+    observations: [
+      {
+        target: 'paddle',
+        targetIdentity: 'white paddle',
+        evidenceId: 'screen',
+        property: 'x',
+        value: '40 px',
+      },
+    ],
+    caseResults: [
+      {
+        caseId: 'playing',
+        outcome: 'pass',
+        evidence: [
+          {
+            key: 'position',
+            probeId: 'probe',
+            property: 'x',
+            evidenceId: 'screen',
+          },
+        ],
+      },
+    ],
+  })
+  const plan = {
+    version: 1,
+    criterionVersion: 1,
+    criteria: [{ id: 'AC1', text: 'Movement' }],
+    obligations: [obligation],
+  }
+  const validate = () =>
+    validateAcceptanceEvidence([result], plan, 'cycle', 1, f.root)
+  assert.deepEqual((await validate()).problems, [])
+  await fs.writeFile(imagePath, 'replaced fixture pixels')
+  assert.match(
+    (await validate()).problems.join(' '),
+    /differ from the measurements/
+  )
 })

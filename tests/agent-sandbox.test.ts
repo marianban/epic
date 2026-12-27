@@ -261,7 +261,7 @@ test('reviewer subprocess exposes only the requested tool and overrides stale lo
   const context = { findings: [], targetId: undefined }
   const cases: SubmissionContext[] = [
     { kind: 'review', context },
-    { kind: 'browser_evidence_review', context, ids: ['a'] },
+    { kind: 'browser_evidence_review', context, ids: ['a'], cases: [] },
   ]
   let index = 0
   t.mock.method(
@@ -282,7 +282,7 @@ test('reviewer subprocess exposes only the requested tool and overrides stale lo
  const input=JSON.parse(require('node:fs').readFileSync(process.env.PI_EPIC_SUBMISSION_CONTEXT,'utf8'))
  const call={toolName:'submit_'+input.kind,toolCallId:'1'}
  const result={passed:true,summary:'Done',findings:[],reconciliation:[],acceptanceCriteria:[]}
- const args=input.kind==='review'?result:{result,inspectedObligationIds:input.ids,limitations:[]}
+ const args=input.kind==='review'?result:{result,inspectedObligationIds:input.ids,caseInspections:[],limitations:[]}
  console.log(JSON.stringify({...call,type:'tool_execution_start',args}))
  console.log(JSON.stringify({...call,type:'tool_execution_end',isError:false,result:{details:{kind:call.toolName}}}))
  `,

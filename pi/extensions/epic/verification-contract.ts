@@ -145,6 +145,13 @@ export const verificationObligationSchema = obj(
     changeCheck: opt(oneOf(['changed', 'unchanged', 'only', 'scope'])),
     paths: opt(arr(text, { minItems: 1 })),
     execution: opt(executionSchema),
+    specification: opt(obj({
+      target: text,
+      setup: text,
+      cases: arr(obj({ id: text, input: text }), { minItems: 1 }),
+      procedure: arr(text, { minItems: 1 }),
+      evidence: arr(text, { minItems: 1, uniqueItems: true }),
+    })),
     viewportBounds: opt(obj({
       viewports: arr(obj({ width: integer(1), height: integer(1) }), { minItems: 1, uniqueItems: true }),
       readiness: text,

@@ -146,6 +146,7 @@ export async function decideTask(
     }))
     record.criterionVersion += 1
     delete record.pendingReview
+    delete record.pendingCorrection
     delete record.plan
     delete record.report
     await store.write(record)

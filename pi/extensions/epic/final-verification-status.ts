@@ -1,4 +1,20 @@
-import type { TaskVerificationRecord } from './verification-types.ts'
+import type { HumanReviewReport, TaskVerificationRecord } from './verification-types.ts'
+
+export function interruptedReview(report: HumanReviewReport): string | undefined {
+  const cycle = report.cycle
+  if (!cycle || cycle.completed) return undefined
+  const stage = (['evidence_review', 'semantic_review'] as const)
+    .find(key => cycle.activity?.[key] === 'interrupted')
+  if (!stage) return undefined
+  const reason = cycle.problems.find(p => p.stage === stage)?.message
+    ?? cycle.problems.find(p => p.stage === 'interruption')?.message
+  return reason ?? (stage === 'evidence_review'
+    ? 'Browser evidence review did not finish.'
+    : 'Semantic review did not finish.')
+}
+
+export const resumeReviewMessage =
+  'Resume verification to add 15 minutes without increasing repair limits. Earlier findings remain in the report. Review must finish before approval.'
 
 export function hasPendingFinalVerification(record: TaskVerificationRecord): boolean {
   return record.schedule.finalRequired

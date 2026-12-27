@@ -25,6 +25,8 @@ import {
   type SemanticAssessment,
   browserObligationIds,
   browserEvidenceReviewInstructions,
+  needsBrowserInspection,
+  inspectionTargets,
   validateBrowserEvidenceAssessment,
 } from './browser-evidence-review.ts'
 import { decideTask, assertAcceptedReport } from './verification-decisions.ts'
@@ -882,7 +884,7 @@ export function createEpicServices(
                 changes.changes.map((change) => change.path)
               ) +
               '\n\n' +
-              browserEvidenceReviewInstructions(cycle) +
+              browserEvidenceReviewInstructions(cycle, 'focused') +
               '\n\n' +
               findingReviewInstructions(context)
             const run = await runRole(
@@ -897,6 +899,7 @@ export function createEpicServices(
                   kind: 'browser_evidence_review',
                   context,
                   ids: browserObligationIds(cycle),
+                  cases: inspectionTargets(cycle),
                 },
               }
             )
@@ -1179,7 +1182,7 @@ export function createEpicServices(
       )
       const changedPaths = taskChanges.changes.map((change) => change.path)
       const artifact = await fs.readFile(currentTaskArtifactPath(state), 'utf8')
-      const browserIds = cycle?.kind === 'targeted' ? browserObligationIds(cycle) : []
+      const browserIds = cycle && needsBrowserInspection(cycle) ? browserObligationIds(cycle) : []
       const run = await runRole(
         state,
         'reviewer',
@@ -1209,16 +1212,16 @@ export function createEpicServices(
           ) +
           '\n\n' +
           findingReviewInstructions(findingContext) +
-          (browserIds.length
-            ? '\nInclude this semantic review as result in submit_browser_evidence_review. List only independently inspected obligations in inspectedObligationIds and record missing images, unsupported conclusions and incomplete inspections in limitations. Inspect ' + browserIds.join(', ')
+          (cycle && browserIds.length
+            ? '\n' + browserEvidenceReviewInstructions(cycle, 'combined')
             : '') +
           '\nSource review contradictions already enter criterion repair. Do not duplicate those defects as new findings. Still report unrelated defects and reconcile existing findings.',
         'semantic review',
         state.tasks?.[state.currentTaskIndex]?.id,
         {
           operation,
-          submission: browserIds.length
-            ? { kind: 'browser_evidence_review', context: findingContext, ids: browserIds }
+          submission: cycle && browserIds.length
+            ? { kind: 'browser_evidence_review', context: findingContext, ids: browserIds, cases: inspectionTargets(cycle) }
             : { kind: 'review', context: findingContext },
         }
       )

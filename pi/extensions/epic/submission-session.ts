@@ -36,6 +36,7 @@ export class SubmissionSession<T> {
   private pending?: { id: string; args: unknown }
   private readonly seen = new Set<string>()
   readonly submissions: SubmissionAttempt[] = []
+  lastRejection?: { args: unknown; issues: PlanValidationIssue[] }
   value?: T
   constructor(contract: SubmissionContract<T>) {
     this.contract = contract
@@ -164,6 +165,7 @@ export class SubmissionSession<T> {
       this.value = value
     }
     const attempt = { callId: id, accepted: !!this.value, issues: errors }
+    this.lastRejection = attempt.accepted ? undefined : { args, issues: errors }
     this.submissions.push(attempt)
     return attempt
   }

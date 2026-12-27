@@ -121,12 +121,12 @@ test('semantic review rejects invalid verdicts and stops the batch on success', 
 test('browser evidence rejects unknown or duplicate IDs and accepts incomplete inspection', async (t) => {
   const assessment = {
     result: review,
-    inspectedObligationIds: [],
+    inspectedObligationIds: [], caseInspections: [],
     limitations: ['Image unavailable'],
   }
   const result = await run(
     t,
-    { kind: 'browser_evidence_review', context, ids: ['a'] },
+    { kind: 'browser_evidence_review', context, ids: ['a'], cases: [] },
     [
       [{ ...assessment, inspectedObligationIds: ['b'] }],
       [{ ...assessment, inspectedObligationIds: ['a', 'a'] }],
@@ -319,6 +319,7 @@ test('review contracts enforce safe paths, nested verdicts and reconciliation be
   assert.throws(() => semantic.validate(invalid), /unsafe/)
   const evidence = resolveSubmission({
     kind: 'browser_evidence_review',
+    cases: [],
     context,
     ids: [],
   })
@@ -327,7 +328,7 @@ test('review contracts enforce safe paths, nested verdicts and reconciliation be
       evidence.validate({
         result: invalid,
         limitations: [],
-        inspectedObligationIds: [],
+        inspectedObligationIds: [], caseInspections: [],
       }),
     /unsafe/
   )
@@ -361,7 +362,7 @@ test('review contracts enforce safe paths, nested verdicts and reconciliation be
   assert.throws(() => semantic.validate(range(1, -1)), /findings\[0\]\.lineEnd/)
   assert.throws(() => semantic.validate(range(3, 2)), /findings\[0\]\.lineEnd/)
   assert.throws(
-    () => evidence.validate({ result: range(3, 2), limitations: [], inspectedObligationIds: [] }),
+    () => evidence.validate({ result: range(3, 2), limitations: [], inspectedObligationIds: [], caseInspections: [] }),
     /result\.findings\[0\]\.lineEnd/
   )
   assert.doesNotThrow(() => semantic.validate(range(1, 1)))
@@ -424,4 +425,59 @@ test('provider failures take precedence over a missing submission', () => {
     )
   )
   assert.equal(collector.finish().failureReason, 'provider unavailable')
+})
+
+test('browser inspection submissions validate local case IDs before accepting a review', async (t) => {
+  const target = { obligationId: 'layout', caseId: 'mobile' }
+  const inspection = {
+    ...target,
+    status: 'disputed',
+    reasoning: 'Viewport was 1280×720.',
+  }
+  const assessment = {
+    result: review,
+    inspectedObligationIds: ['layout'],
+    limitations: ['Wrong viewport'],
+    caseInspections: [inspection],
+  }
+  const result = await run(
+    t,
+    {
+      kind: 'browser_evidence_review',
+      context,
+      ids: ['layout'],
+      cases: [target],
+    },
+    [
+      [
+        {
+          ...assessment,
+          caseInspections: [{ ...inspection, caseId: 'unknown' }],
+        },
+      ],
+      [{ ...assessment, caseInspections: [inspection, inspection] }],
+      [assessment],
+    ]
+  )
+  assert.match(result.errors[0], /Unknown browser case inspection.*unknown.*mobile/)
+  assert.match(result.errors[1], /Duplicate browser case inspection.*mobile.*Valid pairs/)
+  assert.equal(result.errors.length, 2)
+  assert.deepEqual(result.output.submission?.value, assessment)
+})
+
+test('unstructured evidence requires an empty case list and rejects probe IDs', async t => {
+  const value = { result: review, inspectedObligationIds: ['board'], limitations: [] }
+  const accepted = { ...value, caseInspections: [] }
+  const result = await run(t, {
+    kind: 'browser_evidence_review', context, ids: ['board'], cases: [],
+  }, [
+    [value],
+    [{ ...value, caseInspections: [
+      { obligationId: 'board', caseId: 'probe-id', status: 'supported', reasoning: 'Visible board' },
+    ] }],
+    [accepted],
+  ])
+  assert.match(result.errors[0], /caseInspections.*required/)
+  assert.match(result.errors[1], /Unknown browser case inspection.*probe-id.*caseInspections: \[\]/)
+  assert.deepEqual(result.output.submission?.value, accepted)
 })

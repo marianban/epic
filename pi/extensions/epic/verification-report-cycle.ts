@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import type {
   TaskVerificationRecord,
   VerificationCycle,
@@ -38,8 +39,14 @@ export function reportVerificationCycle(
   )
     return latest
   const evidence = new Map(baseline.evidence.map((e) => [e.obligationId, e]))
-  for (const cycle of updates.filter((c) => c.completed))
+  for (const cycle of updates.filter((c) => c.completed)) {
+    for (const obligation of cycle.plan?.obligations ?? []) {
+      const original = baseline.plan?.obligations.find(o => o.id === obligation.id)
+      if (!isDeepStrictEqual(original?.specification, obligation.specification)) return latest
+      if (obligation.specification) evidence.delete(obligation.id)
+    }
     for (const entry of cycle.evidence) evidence.set(entry.obligationId, entry)
+  }
   return {
     ...latest,
     plan: baseline.plan,

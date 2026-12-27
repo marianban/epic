@@ -1,3 +1,4 @@
+import { reviewedCaseEvidence } from './browser-case-review.ts'
 import { renderPrompt } from './prompt-template.ts'
 import type {
   TaskVerificationRecord,
@@ -49,7 +50,7 @@ export function cycleWork(
     if (!obligations.length) continue
     const evidence = cycle.evidence.filter(
       (e) => e.criterionId === criterion.id
-    )
+    ).map(e => reviewedCaseEvidence(cycle, e))
     const failed = evidence.some((e) => e.outcome === 'fail' || e.outcome === 'likely-fail')
     const pending = obligations.some(
       (o) =>
@@ -87,7 +88,8 @@ export function refreshQueuedCriteria(record: TaskVerificationRecord): void {
   const currentFailures = new Set<string>()
   for (const cycle of record.cycles) {
     if (!cycle.completed || cycle.invalidated || cycle.candidateRevision !== revision) continue
-    for (const evidence of cycle.evidence) {
+    for (const entry of cycle.evidence) {
+      const evidence = reviewedCaseEvidence(cycle, entry)
       if (evidence.outcome === 'fail' || evidence.outcome === 'likely-fail')
         currentFailures.add(evidence.criterionId)
     }

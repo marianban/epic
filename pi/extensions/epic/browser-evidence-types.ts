@@ -81,7 +81,16 @@ export interface ConclusionSelfCheck {
   reasoning: string
 }
 
+export interface BrowserCaseResult {
+  caseId: string
+  outcome: EvidenceOutcome
+  gap?: string
+  suspectedFailure?: SuspectedFailure
+  evidence: { key: string; probeId: string; evidenceId: string; property: string }[]
+}
+
 export interface BrowserConclusion {
+  caseResults?: BrowserCaseResult[]
   obligationId: string
   outcome: EvidenceOutcome
   suspectedFailure?: SuspectedFailure

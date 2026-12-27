@@ -105,7 +105,7 @@ export async function runBrowserProbe(input: {
           if (observation)
             probe.observations.push({
               ...observation,
-              ...(input.obligation.viewportBounds && {
+              ...((input.obligation.viewportBounds || input.obligation.specification) && {
                 viewport: await page.evaluate<{ width: number; height: number }>(
                   '({ width: innerWidth, height: innerHeight })'
                 ),

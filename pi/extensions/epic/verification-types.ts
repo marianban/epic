@@ -1,3 +1,4 @@
+import type { CaseInspection } from './browser-case-review.ts'
 import type { ReviewHistory } from './acceptance-review-scope.ts'
 import type {
   BrowserSmokeResult,
@@ -68,6 +69,7 @@ export interface VerificationProblem {
   message: string
 }
 export interface BrowserEvidenceReview {
+  caseInspections?: CaseInspection[]
   identity: string
   obligationIds: string[]
   result: ReviewResult
@@ -186,6 +188,7 @@ export interface TaskVerificationRecord {
   criterionVersion: number
   plan?: VerificationPlan
   pendingReview?: ReviewHistory
+  pendingCorrection?: import('./acceptance-correction.ts').PendingCorrection
   plans: { plan: VerificationPlan; artifact: string }[]
   repairsPerItemLimit: number
   infrastructureLimit: number

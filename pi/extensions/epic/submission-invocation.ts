@@ -1,3 +1,4 @@
+import type { InspectionTarget } from './browser-evidence-review.ts'
 import { sourceReviewContract } from './source-review-submission.ts'
 import type { ReviewScope } from './acceptance-review-scope.ts'
 import { acceptanceReviewContract } from './acceptance-review-submission.ts'
@@ -19,6 +20,7 @@ export type SubmissionContext =
   | { kind: 'review'; context: FindingReviewContext }
   | {
       kind: 'browser_evidence_review'
+      cases: InspectionTarget[]
       context: FindingReviewContext
       ids: string[]
     }
@@ -40,7 +42,7 @@ export function resolveSubmission(
     case 'review':
       return reviewContract(input.context)
     case 'browser_evidence_review':
-      return evidenceContract(input.context, input.ids)
+      return evidenceContract(input.context, input.ids, input.cases)
     default:
       throw new Error('Unknown submission kind.')
   }

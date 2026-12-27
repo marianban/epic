@@ -1,7 +1,7 @@
 import { canRepairReviewedTask } from '../failure-review.ts'
 import { currentManualReview } from '../manual-review.ts'
 import { canApproveTask, reviewPhase } from '../task-review-policy.ts'
-import { hasPendingFinalVerification } from '../final-verification-status.ts'
+import { hasPendingFinalVerification, interruptedReview } from '../final-verification-status.ts'
 import type { TaskVerificationRecord } from '../verification-types.ts'
 
 export function manualReviewSubmission(record: TaskVerificationRecord): {
@@ -9,11 +9,13 @@ export function manualReviewSubmission(record: TaskVerificationRecord): {
   label: string
 } {
   if (!record.report) throw new Error('No human-review report is available.')
-  const review = currentManualReview(record)
+  const manualFailures = currentManualReview(record).items.some(item => item.status === 'failed')
+  if (!manualFailures && interruptedReview(record.report))
+    return { kind: 'verify', label: 'Resume verification (+15 minutes)' }
   if (record.report.usage.remainingMs <= 0 && record.schedule.phase !== 'done' &&
-      !review.items.some((item) => item.status === 'failed'))
+      !manualFailures)
     return { kind: 'verify', label: 'Continue (+15 minutes)' }
-  if (canRepairReviewedTask(record) || review.items.some((item) => item.status === 'failed')) {
+  if (canRepairReviewedTask(record) || manualFailures) {
     return { kind: 'grant', label: 'Continue (request fixes)' }
   }
   if (hasPendingFinalVerification(record))

@@ -10,3 +10,4 @@
 - Provide required constructor/service/function parameters explicitly; avoid hidden defaults for clocks, timeouts, and operational dependencies.
 - Compute or inject operational values at composition/call sites; avoid conditional fallback initialization inside application code.
 - Update `docs/workflow.md` only when a change alters the workflow or its commands, including workflow steps, decisions, or review and recovery behavior. Update affected descriptions, diagrams, and commands in the same change. Implementation-only changes do not require workflow documentation updates. Code is the source of truth.
+- Extension should be framework-agnostic and not assume a specific framework or runtime environment especially in agent prompts. Only exception is the skill detection for supported frameworks like Phaser.

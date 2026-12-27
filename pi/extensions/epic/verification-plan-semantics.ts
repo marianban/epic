@@ -11,7 +11,7 @@ import { syntaxIssue, type PlanValidationIssue } from './plan-validation-error.t
 const fields: Record<VerificationMethod, string[]> = {
   automated: ['execution', 'steps'],
   static: ['execution'],
-  agent_browser: ['steps', 'viewportBounds'],
+  agent_browser: ['steps', 'viewportBounds', 'specification'],
   source_review: ['question', 'pathHints'],
   human_only: ['reason'],
   project_changes: ['changeCheck', 'paths'],
@@ -178,6 +178,21 @@ export function planSemanticIssues(
           scenarioVersion !== undefined
         )
       )
+    const specification = obligation.specification
+    if (isPlanObject(specification) && Array.isArray(specification.cases)) {
+      const caseIds = new Set<string>()
+      specification.cases.forEach((item, index) => {
+        if (!isPlanObject(item) || typeof item.id !== 'string') return
+        if (caseIds.has(item.id))
+          add(prefix + '.specification.cases[' + index + '].id', 'duplicate_id', 'Expected a unique local case ID.')
+        caseIds.add(item.id)
+      })
+    }
+    if (obligation.method === 'agent_browser' && specification !== undefined) {
+      for (const field of ['steps', 'viewportBounds'])
+        if (obligation[field] !== undefined)
+          add(prefix + '.' + field, 'mixed_execution', 'Choose specification or ' + field + '.')
+    }
     if (!methodKnown) return
     const allowed = new Set([
       'id',

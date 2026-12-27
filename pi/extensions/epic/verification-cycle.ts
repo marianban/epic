@@ -1,4 +1,4 @@
-import { browserObligationIds, recordBrowserInspection, validateBrowserEvidenceAssessment } from './browser-evidence-review.ts'
+import { needsBrowserInspection, browserObligationIds, recordBrowserInspection, validateBrowserEvidenceAssessment } from './browser-evidence-review.ts'
 import { classifyEvidence } from './verification-outcomes.ts'
 import { checkpointStage } from './verification-checkpoint.ts'
 import { independentFindings } from './source-findings.ts'
@@ -200,6 +200,7 @@ export async function executeVerificationCycle(
           )
         )
         state = reviewed.state
+        validateBrowserEvidenceAssessment(reviewed, cycle)
         const accepted = await acceptReview(
           reviewed.result,
           context,
@@ -239,7 +240,7 @@ export async function executeVerificationCycle(
           )
         )
         state = reviewed.state
-        const inspection = cycle.kind === 'targeted' && browserObligationIds(cycle).length
+        const inspection = needsBrowserInspection(cycle)
           ? validateBrowserEvidenceAssessment(reviewed, cycle)
           : undefined
         cycle.review = await acceptReview(

@@ -1,3 +1,6 @@
+import { assertBrowserCases } from './browser-case-evidence.ts'
+import { validateBrowserEvidenceAssessment } from './browser-evidence-review.ts'
+import { validatePendingCorrection } from './acceptance-correction.ts'
 import { validatePendingReview } from './pending-acceptance-review.ts'
 import { validateVerificationPlan } from './verification-plan.ts'
 import { assertLedgerVersion, ledgerVersion } from './ledger-version.ts'
@@ -58,6 +61,7 @@ export class VerificationStore {
       !Array.isArray(value.decisions)
     )
       throw new Error('Invalid task verification ledger.')
+    if (value.pendingCorrection !== undefined) validatePendingCorrection(value)
     if (value.pendingReview !== undefined) validatePendingReview(value)
     if (value.plan)
       validateVerificationPlan(
@@ -110,13 +114,29 @@ export class VerificationStore {
             review.obligationIds.some(id => !cycle.evidence.some(e => e.obligationId === id && e.method === 'agent_browser' && e.conclusion)) ||
             !Array.isArray(review.limitations) || review.limitations.some(s => typeof s !== 'string' || !s.trim()))
           throw new Error('Invalid persisted browser evidence review scope.')
+        if (review.caseInspections)
+          validateBrowserEvidenceAssessment({ ...review, inspectedObligationIds: review.obligationIds }, cycle)
         validateReviewResult(review.result)
       }
       for (const evidence of cycle.evidence) {
         if (!['pass', 'fail', 'likely-fail', 'inconclusive'].includes(evidence.outcome))
           throw new Error(`Incompatible task verification evidence outcome: ${String(evidence.outcome)}. Required pass/fail/likely-fail/inconclusive; no migration was applied.`)
         assertSuspectedFailure(evidence.outcome, evidence.suspectedFailure)
-        if (evidence.conclusion) assertConclusionReview(evidence.conclusion)
+        if (evidence.conclusion) {
+          assertConclusionReview(evidence.conclusion)
+          const obligation = cycle.plan?.obligations.find(o => o.id === evidence.obligationId)
+          if (obligation?.specification || evidence.conclusion.caseResults) {
+            if (!obligation) throw new Error('Missing plan for stored browser cases.')
+            if (evidence.identity !== cycle.identity || evidence.attempt !== cycle.attempt ||
+              evidence.outcome !== evidence.conclusion.outcome || evidence.obligationId !== evidence.conclusion.obligationId ||
+              evidence.expected !== obligation.expected || evidence.criterionId !== obligation.criterionId)
+              throw new Error('Stored browser case result differs from the verification attempt or approved obligation.')
+            const probes = (cycle.probes ?? []).filter(p => p.identity === evidence.identity &&
+              p.attempt === evidence.attempt && p.invocationId === evidence.conclusion?.invocationId &&
+              p.obligationId === obligation.id && p.criterionId === obligation.criterionId)
+            assertBrowserCases(obligation, evidence.conclusion, probes)
+          }
+        }
       }
     }
     for (const n of [

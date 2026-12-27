@@ -33,6 +33,7 @@ export interface AcceptancePlanOutcome {
   submissions: PlanSubmission[]
   plan?: VerificationPlan
   exhausted: boolean
+  lastRejection?: { args: unknown; issues: SubmissionAttempt['issues'] }
   protocolError?: string
 }
 export type OnPlanSubmission = (
@@ -92,6 +93,7 @@ export class AcceptancePlanSession {
   snapshot(): AcceptancePlanOutcome {
     return structuredClone({
       submissions: this.session.submissions,
+      lastRejection: this.session.lastRejection,
       exhausted: this.session.exhausted,
       plan: this.session.value,
       protocolError: this.protocolError,

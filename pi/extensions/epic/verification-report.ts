@@ -1,3 +1,6 @@
+import { interruptedReview, resumeReviewMessage } from './final-verification-status.ts'
+import { inspectedCase } from './browser-case-review.ts'
+import { caseReportLines } from './browser-case-report.ts'
 import { reviewDisagreements } from './verification-outcomes.ts'
 import { evaluateCriteria } from './criterion-evaluation.ts'
 import { reportVerificationCycle } from './verification-report-cycle.ts'
@@ -60,6 +63,13 @@ export function constructReviewReport(
     unresolved.push('check:browser-smoke')
   for (const entry of cycle?.evidence ?? []) {
     if (entry.method !== 'agent_browser' || !entry.conclusion) continue
+    if (entry.conclusion.caseResults && cycle) {
+      for (const item of entry.conclusion.caseResults) {
+        if (inspectedCase(cycle, entry, item.caseId)?.status !== 'supported')
+          unresolved.push(`review:evidence:${entry.obligationId}:${item.caseId}`)
+      }
+      continue
+    }
     const fullReview = record.cycles.some(c => !c.invalidated && c.kind !== 'targeted' && c.identity === entry.identity && c.review)
     const focusedReview = cycle?.evidenceReviews.some(r =>
       r.identity === entry.identity && r.obligationIds.includes(entry.obligationId) && !r.limitations.length)
@@ -136,13 +146,16 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     ).join('/')
     return `[${label}](${href})`
   }
+  const interruption = interruptedReview(report)
   const citedIds = new Set(report.criteria.flatMap(c => c.evidence.flatMap(e => e.conclusion?.evidenceIds ?? [])))
   const seconds = (ms: number) => `${(ms / 1000).toFixed(3)}s`
   return [
     `# Task ${report.taskId} human review`,
     '',
     `Readiness: **${report.readiness}**`,
-    ...(report.unresolved.includes('verification:final_full')
+    ...(interruption
+      ? ['', '**Verification interrupted**', interruption, resumeReviewMessage]
+      : report.unresolved.includes('verification:final_full')
       ? ['', 'Final verification is pending and blocks approval regardless of finding decisions. Continue requests any remaining fixes, or grants fifteen additional minutes to continue verification and repairs within the existing attempt limits.']
       : []),
     `Verification attempt: ${report.identity}`,
@@ -162,14 +175,17 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     '',
     ...report.criteria.flatMap((c) => [
       `- **${c.id}: ${c.status}** — ${c.text}`,
-      ...c.evidence.map((e) => {
+      ...c.evidence.flatMap((e) => {
         const links = e.artifacts.map(p => artifactLink('evidence', p))
         for (const attachment of new Set(e.attachments)) {
           if (path.extname(attachment) === '.webm')
             links.push(artifactLink('Watch recording (WebM)', attachment))
         }
         const check = e.executionKind ? ' (' + e.executionKind + ')' : ''
-        return `  - ${e.obligationId}: ${e.outcome}${check}${e.failure ? ' (' + e.failure + ')' : ''}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`
+        return [
+          `  - ${e.obligationId}: ${e.outcome}${check}${e.failure ? ' (' + e.failure + ')' : ''}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`,
+          ...caseReportLines(report.cycle, e),
+        ]
       }),
       ...c.evidence.flatMap((e) => e.suspectedFailure ? [
         `  - Suspected failure: ${e.suspectedFailure.contradiction}`,
@@ -240,19 +256,27 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
         `- Cycle ${c.attempt}: ${c.kind}; ${c.target ? `target ${[c.target, ...(c.additionalTargets ?? [])].map(item => item.id).join(', ')}; ` : ''}${c.identity}; criteria version ${c.plan?.criterionVersion ?? 'unknown'}, scenario version ${c.plan?.version ?? 'unknown'}; ${c.invalidated ?? ''}; ${c.problems.map(p => p.message).join('; ')}; ${c.artifacts.map((p) => artifactLink('artifact', p)).join(' ')}`
     ),
     '',
+    ...report.history.flatMap(previous => previous.evidence.flatMap(entry => {
+      if (!entry.conclusion?.caseResults || report.criteria.some(criterion =>
+        criterion.evidence.some(current => current.conclusion?.id === entry.conclusion?.id))) return []
+      return [`- Cycle ${previous.attempt}, ${entry.obligationId}`, ...caseReportLines(previous, entry)]
+    })),
+    '',
     '## Human decisions',
     '',
-    'When Failure Review Steps appear, review them first. Space cycles Unchecked → Pass → Fail → Unchecked. Pass accepts the finding without a fix. Fail requests a fix. Unchecked clears the decision for that finding and leaves it eligible for repair. Enter edits an optional observation.',
-    'If final verification is pending, Continue resumes it and skips acceptance steps you passed on the same revision and plan. Once verification finishes and all findings pass, choose Continue to manual review. With no findings, start directly with Manual Review Steps. Every task requires all manual steps to pass before you can choose Continue (approve task). The report retains the original findings and evidence. The verification ledger and dashboard review history record your decisions separately.',
-    ...(hasLikelyFailure(report)
-      ? ['Observed contradictions, including likely failures, require repair and block approval. Use the recorded evidence to diagnose and fix the behavior; uncertainty about the cause does not require human confirmation before repair.']
-      : []),
-    ...(canRepairTask(report.readiness, false)
-      ? ['Choose Continue (request fixes) in the dashboard to grant one additional attempt per repair item and fifteen additional minutes for the recorded failures.']
-      : report.readiness === 'needs_manual_confirmation' && !hasLikelyFailure(report)
-        ? ['Verification has unresolved evidence, with no actionable failure recorded. Review it manually.']
+    ...(interruption ? ['Choose **Resume verification (+15 minutes)** before reviewing findings.'] : [
+      'When Failure Review Steps appear, review them first. Space cycles Unchecked → Pass → Fail → Unchecked. Pass accepts the finding without a fix. Fail requests a fix. Unchecked clears the decision for that finding and leaves it eligible for repair. Enter edits an optional observation.',
+      'If final verification is pending, Continue resumes it and skips acceptance steps you passed on the same revision and plan. Once verification finishes and all findings pass, choose Continue to manual review. With no findings, start directly with Manual Review Steps. Every task requires all manual steps to pass before you can choose Continue (approve task). The report retains the original findings and evidence. The verification ledger and dashboard review history record your decisions separately.',
+      ...(hasLikelyFailure(report)
+        ? ['Observed contradictions, including likely failures, require repair and block approval. Use the recorded evidence to diagnose and fix the behavior; uncertainty about the cause does not require human confirmation before repair.']
         : []),
-    'If a manual check reveals incorrect behavior, mark it failed in the dashboard and record an observation to request fixes.',
+      ...(canRepairTask(report.readiness, false)
+        ? ['Choose Continue (request fixes) in the dashboard to grant one additional attempt per repair item and fifteen additional minutes for the recorded failures.']
+        : report.readiness === 'needs_manual_confirmation' && !hasLikelyFailure(report)
+          ? ['Verification has unresolved evidence, with no actionable failure recorded. Review it manually.']
+          : []),
+      'If a manual check reveals incorrect behavior, mark it failed in the dashboard and record an observation to request fixes.',
+    ]),
     '',
   ].join('\n')
 }

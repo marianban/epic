@@ -1,5 +1,5 @@
 import { currentManualReview } from './manual-review.ts'
-import { hasPendingFinalVerification } from './final-verification-status.ts'
+import { hasPendingFinalVerification, interruptedReview } from './final-verification-status.ts'
 import { reviewFailures, isFailureDismissed } from './failure-review.ts'
 import type { HumanReviewReport, TaskVerificationRecord } from './verification-types.ts'
 
@@ -13,7 +13,7 @@ export function reviewPhase(record: TaskVerificationRecord): 'failures' | 'resol
 export function canApproveTask(record: TaskVerificationRecord): boolean {
   const report = record.report
   if (!report) throw new Error('No human-review report is available.')
-  if (hasPendingFinalVerification(record) || reviewPhase(record) !== 'manual') return false
+  if (interruptedReview(report) || hasPendingFinalVerification(record) || reviewPhase(record) !== 'manual') return false
   const { items, failureReviewCompletedAt } = currentManualReview(record)
   return items.length > 0 && items.every(item => item.status === 'passed') &&
     (report.readiness !== 'issues_remaining' || failureReviewCompletedAt !== undefined)

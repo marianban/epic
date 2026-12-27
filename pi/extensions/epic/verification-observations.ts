@@ -293,6 +293,8 @@ export async function collectObservations(
               }
               throw error
             } finally {
+              if (scope.browser.isConnected() && !scope.crashed)
+                cycle.evidence = [...cycle.evidence.filter(e => e.method !== 'agent_browser'), ...bridge.evidence]
               cycle.artifacts.push(...probes.flatMap(browserProbeArtifacts))
               cycle.artifacts.push(
                 ...bridge.evidence.flatMap((e) => e.artifacts)

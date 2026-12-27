@@ -80,13 +80,14 @@ export function scenarioPlanningPrompt(
     {
       id: 'example:AC1:O2',
       criterionId: 'example:AC1',
-      expected: `Expected: The rendered game canvas is horizontally centered in the viewport.
-Cases: Resize from 1024×768 to 1280×720 and separately from 1024×768 to 375×667.
-Setup: Wait for the playable scene before each resize.
-Procedure: After resizing, wait for two consecutive frames with identical bounds.
-Measure: Read the actual viewport size and rendered canvas bounds in viewport CSS pixels.
-Pass: In each case abs(left + width / 2 - viewportWidth / 2) <= 2 CSS pixels.
-Evidence: Cite the target, actual viewport size, both bounds samples and computed offset per case.`,
+      expected: 'In every case abs(left + width / 2 - viewportWidth / 2) <= 2 CSS pixels.',
+      specification: {
+        target: 'Rendered game canvas',
+        setup: 'Start each case at 1024×768 and wait for the playable scene.',
+        cases: [{ id: 'desktop', input: 'Resize to 1280×720' }, { id: 'mobile', input: 'Resize to 375×667' }],
+        procedure: ['Wait for identical rendered bounds on two consecutive frames.', 'Compute the absolute horizontal offset from the actual viewport center in CSS pixels.'],
+        evidence: ['actualViewport', 'firstBounds', 'secondBounds', 'offsetPx'],
+      },
       method: 'agent_browser',
     },
     {

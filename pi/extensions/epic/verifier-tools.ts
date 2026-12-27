@@ -1,6 +1,17 @@
 import type { BrowserProbeResponse } from './browser-evidence-types.ts'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 
+const suspectedFailureSchema = {
+  type: 'object',
+  properties: {
+    contradiction: { type: 'string' },
+    uncertainty: { type: 'string' },
+    confirmationCheck: { type: 'string' },
+  },
+  required: ['contradiction', 'uncertainty', 'confirmationCheck'],
+  additionalProperties: false,
+} as const
+
 /** Loaded only into the verifier subprocess; the parent retains resource ownership. */
 export default function verifierTools(pi: ExtensionAPI): void {
   const url = process.env.PI_EPIC_BROWSER_URL
@@ -122,6 +133,32 @@ export default function verifierTools(pi: ExtensionAPI): void {
             additionalProperties: false,
           },
         },
+        caseResults: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              caseId: { type: 'string' },
+              outcome: { type: 'string', enum: ['pass', 'fail', 'likely-fail', 'inconclusive'] },
+              gap: { type: 'string' },
+              suspectedFailure: suspectedFailureSchema,
+              evidence: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    key: { type: 'string' }, probeId: { type: 'string' },
+                    evidenceId: { type: 'string' }, property: { type: 'string' },
+                  },
+                  required: ['key', 'probeId', 'evidenceId', 'property'],
+                  additionalProperties: false,
+                },
+              },
+            },
+            required: ['caseId', 'outcome', 'evidence'],
+            additionalProperties: false,
+          },
+        },
         selfCheck: {
           type: 'object',
           properties: {
@@ -133,16 +170,7 @@ export default function verifierTools(pi: ExtensionAPI): void {
           required: ['alternativeExplanation', 'counterEvidence', 'wouldPassIfBroken', 'reasoning'],
           additionalProperties: false,
         },
-        suspectedFailure: {
-          type: 'object',
-          properties: {
-            contradiction: { type: 'string' },
-            uncertainty: { type: 'string' },
-            confirmationCheck: { type: 'string' },
-          },
-          required: ['contradiction', 'uncertainty', 'confirmationCheck'],
-          additionalProperties: false,
-        },
+        suspectedFailure: suspectedFailureSchema,
         limitations: { type: 'array', items: { type: 'string' } },
         basis: { type: 'string', enum: ['observations', 'visual', 'motion'] },
         separateExecutions: { type: 'string' },

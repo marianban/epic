@@ -2,7 +2,7 @@ import { arr, bool, int, obj, oneOf, opt } from '@earendil-works/pi-schema'
 import { contract, text } from './submission-contract.ts'
 import { validateReconciliation } from './finding-reconciliation.ts'
 import type { FindingReviewContext } from './verification-types.ts'
-import { validateBrowserInspection } from './browser-evidence-review.ts'
+import { validateBrowserInspection, type InspectionTarget } from './browser-evidence-review.ts'
 import { PlanValidationError } from './plan-validation-error.ts'
 
 const line = int({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER })
@@ -82,7 +82,7 @@ export function reviewContract(context: FindingReviewContext) {
     },
   })
 }
-export function evidenceContract(context: FindingReviewContext, ids: string[]) {
+export function evidenceContract(context: FindingReviewContext, ids: string[], cases: InspectionTarget[]) {
   return contract({
     toolName: 'submit_browser_evidence_review',
     description:
@@ -90,13 +90,16 @@ export function evidenceContract(context: FindingReviewContext, ids: string[]) {
     schema: obj({
       result: reviewSchema,
       inspectedObligationIds: arr(text),
+      caseInspections: arr(obj({
+        obligationId: text, caseId: text, status: oneOf(['supported', 'disputed']), reasoning: text,
+      })),
       limitations: arr(text),
     }),
     maxSubmissions: 3,
     constrainedSampling: false,
     validate(value) {
       validateRanges(value.result.findings, 'result.findings')
-      validateBrowserInspection(value, ids)
+      validateBrowserInspection(value, ids, cases)
       validateReconciliation([...context.findings, ...(context.resolved ?? [])], context, value.result, true)
     },
   })

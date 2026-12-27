@@ -478,3 +478,55 @@ test('free checks and counted submissions report matching syntax issues once', a
     }),
   })
 })
+
+test('structured browser specifications have identical tool and collector diagnostics', async (t) => {
+  const valid = plan()
+  const check = valid.obligations[0]
+  delete check.steps
+  check.specification = {
+    target: 'Main panel',
+    setup: 'Wait for readiness',
+    cases: [
+      { id: 'desktop', input: 'Resize to desktop' },
+      { id: 'mobile', input: 'Resize to mobile' },
+    ],
+    procedure: ['Measure rendered bounds'],
+    evidence: ['offset'],
+  }
+  const bad = structuredClone(valid)
+  const spec = bad.obligations[0].specification
+  assert.ok(spec)
+  spec.cases[1].id = 'desktop'
+  spec.target = ' '
+  spec.procedure = []
+  spec.evidence = []
+  bad.obligations[0].steps = [{ action: 'observe', expression: 'innerWidth' }]
+  const result = await runPi(t, [[bad], [valid]], 2)
+  const issues = result.output.acceptancePlan?.submissions[0].issues
+  assert.ok(issues)
+  assert.deepEqual(
+    new Set(issues.map((issue) => issue.path)),
+    new Set(
+      [
+        'specification.cases[1].id',
+        'specification.target',
+        'specification.procedure',
+        'specification.evidence',
+        'steps',
+      ].map((path) => 'obligations[0].' + path)
+    )
+  )
+  const feedback = result.inputs[1].messages
+    .filter((m) => m.role === 'toolResult')
+    .flatMap((m) => m.content)
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('\n')
+  assert.deepEqual(JSON.parse(feedback).issues, issues)
+  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+  spec.cases = []
+  assert.throws(
+    () => validateSubmittedPlan(bad, context.criteria, 1, 1),
+    /specification.cases/
+  )
+})

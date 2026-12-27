@@ -5,7 +5,7 @@ import { failureReviewItems } from './failure-review-items.ts'
 import { currentManualReview } from '../manual-review.ts'
 import { canApproveTask, canRepairTask, reviewPhase } from '../task-review-policy.ts'
 import { manualReviewSubmission } from './manual-review-submission.ts'
-import { finalVerificationStatus } from '../final-verification-status.ts'
+import { finalVerificationStatus, interruptedReview, resumeReviewMessage } from '../final-verification-status.ts'
 import { acceptancePlanningFailureMessage } from '../acceptance-planning-recovery.ts'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -249,8 +249,10 @@ function actionRequired(
         const manualFailures = manualReview?.items.some((item) => item.status === 'failed') ?? false
         const manualApprovalReady = verificationRecord?.report ? canApproveTask(verificationRecord) : false
         const repairAvailable = verificationRecord?.report ? canRepairReviewedTask(verificationRecord) || manualFailures : canRepairTask(readiness, manualFailures)
-        const showFailures = verificationRecord?.report && reviewPhase(verificationRecord) !== 'manual'
         const submission = verificationRecord?.report && manualReviewSubmission(verificationRecord)
+        const interruption = submission?.kind === 'verify' && verificationRecord?.report
+          ? interruptedReview(verificationRecord.report) : undefined
+        const showFailures = !interruption && verificationRecord?.report && reviewPhase(verificationRecord) !== 'manual'
         const reviewActions: DashboardAction[] | undefined = manualReview && submission ? [
           { id: 'manual-review-submit', label: submission.label, submissionKind: submission.kind, kind: 'primary', manualReview, disabled: submission.kind === 'incomplete' },
           { id: 'manual-review-history', label: 'Review history', manualReview },
@@ -258,18 +260,18 @@ function actionRequired(
         return {
           id: 'task-action-required',
           severity: 'warning',
-          title: 'Task awaits human review',
-          message: submission?.kind === 'manual'
+          title: interruption ? 'Verification interrupted' : 'Task awaits human review',
+          message: interruption ? resumeReviewMessage : submission?.kind === 'manual'
             ? 'All findings resolved. Continue to manual review before approving the task.'
             : showFailures
             ? 'Review the flagged behavior. Pass: accept without a fix · Fail: request a fix · Unchecked: no decision; eligible for repair.'
             : manualApprovalReady
             ? 'All manual review steps passed. Continue to approve the task.'
             : taskReviewMessage(state, readiness, manualFailures, manualApprovalReady, repairAvailable),
-          manualReview,
-          verificationStatus: verificationRecord?.report ? finalVerificationStatus(verificationRecord) : undefined,
+          manualReview: interruption ? undefined : manualReview,
+          verificationStatus: interruption ?? (verificationRecord?.report ? finalVerificationStatus(verificationRecord) : undefined),
           failureReviewItems: showFailures ? failureReviewItems(verificationRecord) : undefined,
-          manualReviewSteps: task.manualReviewSteps,
+          manualReviewSteps: interruption ? undefined : task.manualReviewSteps,
           verificationReportLink: state.lastVerificationReportPath
             ? linkedFile(state.lastVerificationReportPath.replace(/\.json$/, '.md'), 'Verification report')
             : undefined,

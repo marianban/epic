@@ -217,3 +217,21 @@ test('new and recurring blockers require justification and resolved IDs survive 
   )
   assert.equal(final.previous?.review.findings[0].id, 'F1.1')
 })
+
+test('revision scope includes a change confined to a structured case input', () => {
+  const prior = structuredClone(previous)
+  prior.plan.obligations[1].specification = {
+    target: 'Main panel',
+    setup: 'Wait for content',
+    cases: [{ id: 'mobile', input: 'Resize to 375×667' }],
+    procedure: ['Read rendered width'],
+    evidence: ['width'],
+  }
+  const next = structuredClone(prior.plan)
+  const spec = next.obligations[1].specification
+  assert.ok(spec)
+  spec.cases[0].input = 'Resize to 390×844'
+  const scope = reviewScope(next, prior, [])
+  assert.equal(scope.mode, 'revision')
+  assert.deepEqual(scope.requiredIds, ['A1', 'A2'])
+})

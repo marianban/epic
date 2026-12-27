@@ -350,17 +350,18 @@ test('planner contract includes valid full-plan, method, and browser action exam
   )
   assert.match(prompt, /independently decidable assertion/)
   assert.match(prompt, /Omit viewportBounds unless/)
-  assert.match(prompt, /writing guidance/)
+  assert.match(prompt, /single pass rule/)
   const browserMethod = methods.find(
     (method) => method.method === 'agent_browser'
   )
   assert.ok(browserMethod)
   assert.equal(Object.hasOwn(browserMethod, 'steps'), false)
   assert.equal(Object.hasOwn(browserMethod, 'viewportBounds'), false)
-  assert.match(browserMethod.expected, /\nCases: .*1280×720.*375×667/)
-  assert.match(browserMethod.expected, /two consecutive frames/)
+  assert.deepEqual(browserMethod.specification?.cases.map(c => c.id), ['desktop', 'mobile'])
+  assert.ok(browserMethod.specification)
+  assert.match(browserMethod.specification.procedure[0], /two consecutive frames/)
   assert.match(browserMethod.expected, /viewportWidth .*<= 2 CSS pixels/)
-  assert.match(browserMethod.expected, /both bounds samples.*offset per case/)
+  assert.deepEqual(browserMethod.specification?.evidence, ['actualViewport', 'firstBounds', 'secondBounds', 'offsetPx'])
   assert.match(prompt, /"action":"inspect","expression"/)
   assert.match(prompt, /Call submit_acceptance_plan/)
 })
@@ -577,6 +578,9 @@ test('resumed review retains resolved evidence and stable IDs through a later lo
   assert.deepEqual(record.plans, [])
   assert.equal(record.plan, undefined)
   await f.services.prepareVerification(f.state)
+  assert.ok(f.prompts[3].includes(malformedPlan()))
+  assert.ok(f.prompts[3].includes(JSON.stringify(record.pendingCorrection?.issues)))
+  assert.equal((await f.store.read()).pendingCorrection, undefined)
   assert.match(f.prompts[3], /Selector checks the host/)
   assert.match(f.prompts[3], /Missing visibility assertion/)
   const review = JSON.parse(f.reviewPrompts[2].split('\n').at(-1) ?? '')
@@ -585,6 +589,18 @@ test('resumed review retains resolved evidence and stable IDs through a later lo
   assert.deepEqual(review.scope.resolvedIds, ['F1.1'])
   assert.equal(review.resolved[0].resolution, 'Selector checks the host.')
   assert.equal((await f.store.read()).pendingReview, undefined)
+})
+
+test('a stale correction stops retry before invoking the planner', async t => {
+  const f = await fixture(t, [malformedPlan()])
+  f.state.maxAcceptancePlanRepairs = 0
+  await assert.rejects(f.services.prepareVerification(f.state), AcceptancePlanningError)
+  const record = await f.store.read()
+  assert.ok(record.pendingCorrection)
+  record.pendingCorrection.scenarioVersion++
+  await f.store.write(record)
+  await assert.rejects(f.services.prepareVerification(f.state), /stale pending acceptance correction/)
+  assert.equal(f.prompts.length, 1)
 })
 
 test('stale or corrupt pending reviews stop before another planner invocation', async t => {
@@ -700,7 +716,7 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
     malformedPlan(),
     malformedPlan(),
     malformedPlan(),
-    malformedPlan(),
+    malformedPlan().replace('#game-container', '#latest-draft'),
     JSON.stringify(validPlan()),
   ])
   f.actor.send({ type: 'TASK.APPROVE' })
@@ -727,11 +743,20 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
   assert.deepEqual(record.cycles, [])
   assert.equal(record.report, undefined)
   assert.equal(record.deadline, undefined)
+  const draft = record.pendingCorrection
+  assert.ok(draft)
+  assert.deepEqual(draft.args, JSON.parse(malformedPlan().replace('#game-container', '#latest-draft')))
+  assert.ok(draft.issues.length)
   const approvedAt = failed.context.domain.taskApprovedAt
   f.actor.send({ type: 'EPIC.RESUME' })
   await waitFor(f.actor, (snapshot) => snapshot.matches('awaitingReview'), {
     timeout: 2_000,
   })
+  assert.deepEqual(JSON.parse(f.prompts[1].split('\n').at(-1) ?? ''), {
+    args: draft.args,
+    issues: draft.issues,
+  })
+  assert.equal((await f.store.read()).pendingCorrection, undefined)
   assert.deepEqual(f.work, { implement: 1, verify: 1, finalize: 0 })
   assert.equal(f.actor.getSnapshot().context.domain.taskApprovedAt, approvedAt)
   assert.equal(f.actor.getSnapshot().context.failureReason, undefined)

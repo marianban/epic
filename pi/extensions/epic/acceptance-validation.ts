@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+import { verifyCaseArtifacts } from './browser-case-artifacts.ts'
 import { validateSourceArtifact } from './source-artifact.ts'
 import { assertConclusionReview } from './browser-conclusion-review.ts'
 import * as fs from 'node:fs/promises'
@@ -76,6 +78,9 @@ export async function validateAcceptanceEvidence(
         throw new Error('Browser acceptance requires an explicit recorded conclusion.')
       if (result.method === 'agent_browser' && result.conclusion)
         assertConclusionReview(result.conclusion)
+      if (obligation.specification && result.artifacts.length !== 1)
+        throw new Error('Structured browser cases require one immutable conclusion artifact.')
+      let caseProbeDigest: unknown
       for (const artifact of result.artifacts) {
         if (typeof artifact !== 'string')
           throw new Error('Invalid artifact reference.')
@@ -83,6 +88,11 @@ export async function validateAcceptanceEvidence(
         if (relative.startsWith('..') || path.isAbsolute(relative))
           throw new Error('Artifact is outside this verification run.')
         const data = JSON.parse(await fs.readFile(artifact, 'utf8')) as {
+          specification?: unknown
+          probeDigest?: unknown
+          actual?: string
+          gap?: string
+          expected?: string
           identity?: string
           attempt?: number
           obligationId?: string
@@ -90,6 +100,13 @@ export async function validateAcceptanceEvidence(
           attachments?: string[]
           conclusion?: AcceptanceEvidence['conclusion']
           suspectedFailure?: AcceptanceEvidence['suspectedFailure']
+        }
+        if (obligation.specification) {
+          if (!isDeepStrictEqual(data.specification, obligation.specification))
+            throw new Error('Recorded specification differs from the approved plan.')
+          if (data.actual !== result.actual || data.expected !== obligation.expected || data.gap !== result.gap)
+            throw new Error('Case result differs from its immutable artifact.')
+          caseProbeDigest = data.probeDigest
         }
         if (result.method === 'source_review') {
           if (!candidate) throw new Error('Missing reviewed candidate.')
@@ -123,6 +140,7 @@ export async function validateAcceptanceEvidence(
         )
           throw new Error('Missing or escaping evidence attachment.')
       }
+      if (obligation.specification) await verifyCaseArtifacts(obligation, result, caseProbeDigest)
       evidence.push(result)
     } catch (error) {
       problems.push(

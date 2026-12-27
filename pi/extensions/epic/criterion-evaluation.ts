@@ -1,3 +1,4 @@
+import { reviewedCaseEvidence } from './browser-case-review.ts'
 import type {
   AcceptanceEvidence,
   HumanReviewReport,
@@ -43,12 +44,14 @@ export function evaluateCriteria(
           identity,
         } satisfies AcceptanceEvidence
       return (
-        observed ??
+        (observed && cycle && reviewedCaseEvidence(cycle, observed)) ??
         ({
           obligationId: obligation.id,
           criterionId: criterion.id,
           expected: obligation.expected,
-          actual: obligation.reason ?? 'No current validated evidence.',
+          actual: obligation.specification
+            ? 'Missing case evidence: ' + obligation.specification.cases.map(c => c.id).join(', ')
+            : obligation.reason ?? 'No current validated evidence.',
           outcome: 'inconclusive',
           gap:
             obligation.method === 'human_only' ? 'human_only' : 'not_attempted',
