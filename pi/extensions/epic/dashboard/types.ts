@@ -82,7 +82,7 @@ export type TaskDashboardStatus =
   | 'refinement'
   | 'pending'
   | 'in-progress'
-  | 'completed'
+  | 'awaiting-review'
   | 'failed'
 
 export interface TaskDiffDashboardState {

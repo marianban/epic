@@ -3535,6 +3535,15 @@ test('live criteria follow persisted evidence, retries, repairs and task advance
   assert.deepEqual(criteriaProgress(task, 'awaiting_task_review', record), {
     passed: 3, failed: 0, inconclusive: 2, total: 5,
   })
+  const resumed = projectDashboardState({
+    ...input, verificationRecord: record, activeOperation: true,
+    boundary: { stage: 'awaiting_task_review', wait: 'awaiting-human' },
+  })
+  assert.equal(resumed.currentTask?.status, 'in-progress')
+  assert.equal(resumed.actionRequired, undefined)
+  assert.equal(resumed.epic.status, 'in-progress')
+  assert.equal(resumed.epic.tasks.completed, 1)
+  assert.equal(resumed.epic.criteria.completed, 2)
   const completed = projectDashboardState({
     ...input, events: [...input.events, review(task.id, 3)],
     boundary: { stage: 'completed', wait: 'terminal' }, completedAt: timestamp,

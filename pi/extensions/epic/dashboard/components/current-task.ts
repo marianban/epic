@@ -37,7 +37,7 @@ const STATUS_PRESENTATION: Record<TaskDashboardStatus, StatusPresentation> = {
   refinement: { icon: '◆', label: 'REFINEMENT', color: 'warning' },
   pending: { icon: '○', label: 'PENDING', color: 'muted' },
   'in-progress': { icon: '●', label: 'IN PROGRESS', color: 'accent' },
-  completed: { icon: '✓', label: 'COMPLETED', color: 'success' },
+  'awaiting-review': { icon: '◐', label: 'AWAITING REVIEW', color: 'warning' },
   failed: { icon: '✕', label: 'FAILED', color: 'error' },
 }
 

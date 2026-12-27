@@ -624,7 +624,7 @@ function taskStatus(
     case 'revising_task':
       return 'refinement'
     case 'awaiting_task_review':
-      return 'completed'
+      return 'awaiting-review'
     case 'acceptance_planning_failed':
     case 'escalating':
       return 'failed'
@@ -686,9 +686,13 @@ function currentTask(
 export function projectDashboardState(
   input: DashboardProjectionInput
 ): DashboardProjection {
+  // Dispatch persists its next checkpoint only after the operation settles.
+  // During a retry the previous report can coexist with a newer live cycle.
+  const resumingReview = input.boundary.stage === 'awaiting_task_review' &&
+    input.activeOperation === true
   const state: DashboardRunState = {
     ...input.domain,
-    stage: input.boundary.stage,
+    stage: resumingReview ? 'verifying_acceptance' : input.boundary.stage,
     createdAt: input.metadata.createdAt,
     updatedAt: input.metadata.updatedAt,
     ...(input.boundary.pendingHumanAction === undefined

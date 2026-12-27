@@ -258,6 +258,7 @@ for (const readiness of ['verified', 'issues_remaining', 'needs_manual_confirmat
       now: '2026-01-01T02:00:00.000Z',
     })
 
+    assert.equal(waiting.currentTask?.status, 'awaiting-review')
     assert.deepEqual(waiting.actionRequired?.manualReviewSteps, [
       'Open the checkpoint and verify the guidance is visible.',
       'Confirm the Continue action remains available.',
