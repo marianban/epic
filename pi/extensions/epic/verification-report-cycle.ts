@@ -1,3 +1,4 @@
+import { progressCycle } from './verification-progress.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type {
   TaskVerificationRecord,
@@ -13,7 +14,8 @@ export function reportVerificationCycle(
   const latest = [...record.cycles]
     .reverse()
     .find((c) => c.identity === identity && !c.invalidated)
-  if (!latest || latest.kind !== 'targeted' || !latest.completed) return latest
+  if (latest && !latest.completed) return progressCycle(record, latest)
+  if (!latest || latest.kind !== 'targeted') return latest
   const index = record.cycles.indexOf(latest)
   const baseline = record.cycles
     .slice(0, index)

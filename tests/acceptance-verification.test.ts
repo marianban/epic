@@ -4530,3 +4530,68 @@ test('interrupted evidence review resumes before asking for fixes to earlier fin
   assert.equal(dashboard()?.actions[0].submissionKind, 'grant')
   assert.equal(dashboard()?.failureReviewItems?.length, 1)
 })
+
+test('interrupted verification retains current observations and identifies earlier results awaiting revalidation', async t => {
+  const { record, state, plan } = await fixture(t)
+  assert.ok(state.tasks)
+  const task = state.tasks[0]
+  task.acceptanceCriteria.push('Second')
+  record.criteria.push({ id: 'T1:AC2', text: 'Second' })
+  plan.obligations.push({ ...plan.obligations[0], id: 'second', criterionId: 'T1:AC2' })
+  const evidence = plan.obligations.map((o): AcceptanceEvidence => ({
+    obligationId: o.id, criterionId: o.criterionId, method: o.method, outcome: 'pass',
+    expected: o.expected, actual: 'passed', identity: 'full', attempt: 1, artifacts: [],
+  }))
+  record.cycles.push({
+    kind: 'initial_full', completed: true, candidateRevision: 0,
+    id: 'full', identity: 'full', attempt: 1, evidence, evidenceReviews: [],
+    problems: [], artifacts: [], state, plan,
+  })
+  const full = record.cycles[0]
+  record.cycles.push({
+    ...full, kind: 'targeted', id: 'retry', identity: 'retry', attempt: 2,
+    plan: { ...plan, obligations: [plan.obligations[0]] },
+    evidence: [{ ...evidence[0], identity: 'retry', attempt: 2, outcome: 'fail' }],
+  }, {
+    ...full, kind: 'targeted', id: 'interrupted', identity: 'interrupted', attempt: 3,
+    completed: false, plan: { ...plan, obligations: [plan.obligations[1]] },
+    evidence: [], problems: [{ stage: 'interruption', message: 'deadline', obligationIds: [] }],
+  })
+  const report = () => constructReviewReport(record, 'interrupted', 0)
+  const before = structuredClone(record.cycles)
+  const same = report()
+  assert.deepEqual(same.criteria.map(c => c.status), ['not_met', 'met'])
+  assert.deepEqual(same.criteria.map(c => c.evidence[0].identity), ['retry', 'full'])
+  assert.ok(same.unresolved.includes('verification:incomplete'))
+  assert.ok(same.problems.includes('deadline'))
+  assert.equal(same.cycle?.completed, false)
+  assert.deepEqual(record.cycles, before)
+  const latest = record.cycles[2]
+  latest.kind = 'final_full'
+  latest.plan = plan
+  latest.evidence = [{ ...evidence[0], identity: latest.identity, attempt: 3 }]
+  const pending = report()
+  assert.deepEqual(pending.criteria.map(c => c.status), ['met', 'met'])
+  assert.notEqual(pending.readiness, 'verified')
+  assert.equal(pending.cycle?.review, undefined)
+  latest.evidence = []
+  latest.kind = 'targeted'
+  latest.candidateRevision = record.cycles[1].candidateRevision = 1
+  record.invocations.push({ kind: 'repair', id: 'fix', at: 1, completed: true, reason: 'fix', repairItemId: 'T1:AC1' })
+  record.report = report()
+  assert.deepEqual(record.report.criteria.map(c => c.status), ['not_met', 'manual_review_pending'])
+  assert.deepEqual(record.report.criteria[1].revalidation, { revision: 0, status: 'met' })
+  const markdown = reviewReportMarkdown(record.report, '/run/reviews/acceptance.md')
+  assert.match(markdown, /from cycle 2/)
+  assert.match(markdown, /Revalidation required/)
+  for (const stage of ['verifying_acceptance', 'awaiting_task_review'] as const) {
+    assert.deepEqual(criteriaProgress(task, stage, record), {
+      passed: 0, failed: 1, inconclusive: 0, recheck: 1, total: 2,
+    })
+  }
+  record.cycles[1].invalidated = 'changed'
+  assert.ok(report().criteria.every(c => !c.revalidation && c.status === 'manual_review_pending'))
+  delete record.cycles[1].invalidated
+  record.cycles[1].plan = { ...plan, version: 2 }
+  assert.ok(report().criteria.every(c => !c.revalidation && c.status === 'manual_review_pending'))
+})

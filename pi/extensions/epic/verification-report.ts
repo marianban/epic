@@ -2,7 +2,7 @@ import { interruptedReview, resumeReviewMessage } from './final-verification-sta
 import { inspectedCase } from './browser-case-review.ts'
 import { caseReportLines } from './browser-case-report.ts'
 import { reviewDisagreements } from './verification-outcomes.ts'
-import { evaluateCriteria } from './criterion-evaluation.ts'
+import { progressCriteria } from './verification-progress.ts'
 import { reportVerificationCycle } from './verification-report-cycle.ts'
 import { repairItemUsage } from './repair-allowance.ts'
 import { createManualReview } from './manual-review.ts'
@@ -25,7 +25,7 @@ export function constructReviewReport(
   remainingMs: number
 ): HumanReviewReport {
   const cycle = reportVerificationCycle(record, identity)
-  const criteria = evaluateCriteria(record, identity, cycle)
+  const criteria = progressCriteria(record, identity, cycle)
   const disagreements = reviewDisagreements(cycle, criteria)
   const unresolved = criteria.flatMap((c) =>
     c.evidence.filter((e) => e.outcome !== 'pass').map((e) => e.obligationId)
@@ -175,15 +175,17 @@ export function reviewReportMarkdown(report: HumanReviewReport, reportPath: stri
     '',
     ...report.criteria.flatMap((c) => [
       `- **${c.id}: ${c.status}** — ${c.text}`,
+      ...(c.revalidation ? [`  - Revalidation required. This criterion was ${c.revalidation.status.replaceAll('_', ' ')} on revision ${c.revalidation.revision}.`] : []),
       ...c.evidence.flatMap((e) => {
         const links = e.artifacts.map(p => artifactLink('evidence', p))
         for (const attachment of new Set(e.attachments)) {
           if (path.extname(attachment) === '.webm')
             links.push(artifactLink('Watch recording (WebM)', attachment))
         }
+        const origin = e.identity !== report.identity ? ` (from cycle ${e.attempt})` : ''
         const check = e.executionKind ? ' (' + e.executionKind + ')' : ''
         return [
-          `  - ${e.obligationId}: ${e.outcome}${check}${e.failure ? ' (' + e.failure + ')' : ''}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`,
+          `  - ${e.obligationId}: ${e.outcome}${origin}${check}${e.failure ? ' (' + e.failure + ')' : ''}${e.gap ? ` (${e.gap})` : ''}. Expected: ${e.expected}. Observed: ${e.actual}${e.reproduction ? ` Reproduce: ${e.reproduction}` : ''}. ${links.join(' ')}`,
           ...caseReportLines(report.cycle, e),
         ]
       }),

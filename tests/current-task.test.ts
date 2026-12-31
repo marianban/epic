@@ -51,6 +51,11 @@ test('current task panel uses the concise Task label', () => {
       /2 pass[\s│]+1 fail[\s│]+2 inc[\s│]+\/ 5/
     )
   }
+  const interrupted = new CurrentTask({
+    ...state,
+    criteria: { passed: 0, failed: 1, recheck: 4, inconclusive: 0, total: 5 },
+  }, identityTheme)
+  assert.match(stripVTControlCharacters(interrupted.render(80).join('\n')), /1 fail[\s│]+4 recheck[\s│]+\/ 5/)
   assert.match(output, /TASK/)
   assert.doesNotMatch(output, /CURRENT TASK/)
 })

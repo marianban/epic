@@ -96,6 +96,7 @@ export interface CriteriaProgress {
   readonly passed: number
   readonly failed: number
   readonly inconclusive: number
+  readonly recheck?: number
   readonly total: number
 }
 

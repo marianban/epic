@@ -217,6 +217,7 @@ export interface HumanReviewReport {
     id: string
     text: string
     status: CriterionStatus
+    revalidation?: { revision: number; status: CriterionStatus }
     evidence: AcceptanceEvidence[]
   }[]
   unresolved: string[]
