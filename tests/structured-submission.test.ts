@@ -583,6 +583,85 @@ test('source review collects independent coverage and reference issues', async t
   assert.deepEqual(issues.map((i: { path: string }) => i.path), [
     'results[0].references', 'results[1].obligationId', 'results[1].references[0]', 'results[1].references[1]', 'results',
   ])
+  assert.deepEqual(issues.at(-1).template.map((item: { obligationId: string }) => item.obligationId), ['second'])
   assert.equal(result.errors.length, 1)
   assert.ok(result.output.submission)
+})
+
+test('repeating a resolved browser finding returns a validated example and spends one attempt per call', async t => {
+  const valid = { result: review, inspectedObligationIds: [], caseInspections: [], limitations: [] }
+  const rejected = {
+    ...valid,
+    result: { ...review, reconciliation: [{ id: 'old', disposition: 'resolved', reason: 'Done', evidence: 'Checked' }] },
+  }
+  const reordered = Object.fromEntries(Object.entries(rejected).reverse())
+  const resolved = {
+    id: 'old', status: 'resolved' as const, originatingReviewId: 'r1', latestReviewId: 'r2',
+    feedback: {
+      id: 'old', severity: 'major' as const, category: 'layout', message: 'Alignment',
+      failureScenario: 'Uncentered', requiredFix: 'Center', affectedPaths: ['style.css'], repairPaths: ['style.css'],
+    },
+  }
+  const submission = { kind: 'browser_evidence_review' as const, ids: [], cases: [], context: { ...context, resolved: [resolved] } }
+  const runResult = await run(t, submission, [[rejected], [reordered], [valid]])
+  const [first, second] = runResult.errors.map(error => JSON.parse(JSON.parse(error)[0].text))
+  assert.equal(first.repeat, undefined)
+  assert.deepEqual(first.issues[0].example, [])
+  assert.match(first.issues[0].message, /already resolved/)
+  assert.equal(second.repeat.kind, 'identical_submission')
+  assert.deepEqual(second.repeat.paths, ['result.reconciliation'])
+  assert.equal(second.remainingCorrections, 1)
+  assert.deepEqual(second.exampleSubmission, valid)
+  assert.deepEqual(resolveSubmission(submission).validate(second.exampleSubmission), valid)
+  assert.equal(rejected.result.reconciliation.length, 1)
+  assert.deepEqual(runResult.output.submission?.value, valid)
+})
+
+test('changing unrelated text flags only unchanged rejected fields', async t => {
+  const first = { ...review, passed: false, summary: 'Rejected' }
+  const second = { ...first, summary: 'Still rejected' }
+  const response = await run(t, { kind: 'review', context }, [[first], [second], [review]])
+  const feedback = JSON.parse(JSON.parse(response.errors[1])[0].text)
+  assert.equal(feedback.repeat.kind, 'unchanged_fields')
+  assert.deepEqual(feedback.repeat.paths, ['passed'])
+  assert.equal(feedback.exampleSubmission, undefined)
+  assert.equal(feedback.issues[0].template, true)
+})
+
+test('a different rejected value at the same path is not a repeated submission', async t => {
+  const response = await run(t, { kind: 'review', context }, [
+    [{ ...review, summary: ' '.repeat(161) }],
+    [{ ...review, summary: ' '.repeat(162) }],
+    [review],
+  ])
+  const feedback = JSON.parse(JSON.parse(response.errors[1])[0].text)
+  assert.equal(feedback.repeat, undefined)
+  assert.equal(feedback.exampleSubmission, undefined)
+})
+
+test('missing assessments receive templates with current IDs and no invented evidence', async t => {
+  const scope = {
+    mode: 'revision' as const, ids: ['check'], requiredIds: ['check'], removedIds: [], openIds: ['f1'], resolvedIds: [],
+  }
+  const invalid = { summary: 'Review', approved: true, inspectedObligationIds: ['check'], findings: [], reconciliation: [] }
+  const valid = { ...invalid, reconciliation: [{ id: 'f1', disposition: 'resolved', evidence: 'Inspected the changed assertion' }] }
+  const response = await run(t, { kind: 'acceptance_plan_review', scope }, [[invalid], [invalid], [valid]])
+  const feedback = JSON.parse(JSON.parse(response.errors[1])[0].text)
+  assert.equal(feedback.issues[0].template[0].id, 'f1')
+  assert.match(feedback.issues[0].template[0].evidence, /^<.*>$/)
+  assert.equal(feedback.exampleSubmission, undefined)
+  assert.deepEqual(response.output.submission?.value, valid)
+})
+
+test('large repeated reviews receive field examples without echoing the full submission', async t => {
+  const invalid = {
+    ...review, summary: 'x'.repeat(5000),
+    reconciliation: [{ id: 'old', disposition: 'not_assessed', reason: 'Previously resolved' }],
+  }
+  const response = await run(t, { kind: 'review', context }, [[invalid], [invalid], [review]])
+  const feedback = JSON.parse(JSON.parse(response.errors[1])[0].text)
+  assert.equal(feedback.repeat.kind, 'identical_submission')
+  assert.deepEqual(feedback.issues[0].example, [])
+  assert.equal(feedback.exampleSubmission, undefined)
+  assert.ok(!response.errors[1].includes(invalid.summary))
 })

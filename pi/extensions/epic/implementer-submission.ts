@@ -47,7 +47,23 @@ export function implementationContract(
     maxSubmissions: Infinity,
     validate(value) {
       if (!validator.check(value)) {
-        const error = new PlanValidationError(schemaIssues(validator, value))
+        const issues = schemaIssues(validator, value)
+        for (const issue of issues) {
+          if (browserSmoke && issue.path === 'devServer')
+            issue.template = {
+              command: '<project server command>',
+              args: ['<argument>'],
+              url: 'http://localhost:<port>/',
+              readySelector: '<selector for the ready page>',
+            }
+          if (issue.path === 'checks') issue.template = ['<check actually run>']
+          if (
+            issue.path === 'suspectedFaultyProbe.obligationId' &&
+            reportableCommands?.length
+          )
+            issue.template = reportableCommands[0]
+        }
+        const error = new PlanValidationError(issues)
         error.message = 'Invalid implementation submission: ' + error.message
         throw error
       }

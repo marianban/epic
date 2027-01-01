@@ -1,3 +1,4 @@
+import { reconciliationExample } from './submission-examples.ts'
 import {
   arr,
   bool,
@@ -60,6 +61,7 @@ function validateReview(scope: ReviewScope, review: AcceptanceReview) {
     issues.push({
       path: 'inspectedObligationIds',
       received: inspectedObligationIds,
+      template: [...new Set([...required, ...inspectedObligationIds.filter(id => scope.ids.includes(id))])],
       expected: JSON.stringify({ required, allowed: scope.ids }),
       correction: 'List each required ID once and remove unknown or duplicate IDs.',
       code: 'coverage',
@@ -78,6 +80,10 @@ function validateReview(scope: ReviewScope, review: AcceptanceReview) {
       path: 'reconciliation',
       received: reconciliation.map(d => d.id),
       expected: JSON.stringify(open),
+      ...reconciliationExample(open, reconciliation, id => ({
+        id, disposition: '<open or resolved after assessment>',
+        evidence: '<cite the current verification evidence>',
+      })),
       correction: open.length ? 'Reconcile exactly the listed open IDs.' : 'Submit "reconciliation": [].',
       code: 'coverage',
       message:
@@ -128,6 +134,7 @@ function validateReview(scope: ReviewScope, review: AcceptanceReview) {
   if (approved !== (findings.length === 0))
     issues.push({
       path: 'approved',
+      template: !findings.length,
       code: 'verdict', expected: String(!findings.length), correction: 'Match approved to the blocker count.',
       message: 'Approve exactly when there are no blocking findings.',
     })

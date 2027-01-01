@@ -62,6 +62,8 @@ export const scoutContract = contract({
         path: `codeExcerpts[${index}]`,
         code: 'invalid_range',
         received: { startLine, endLine, lines },
+        ...(lines <= maxExcerptLines && Number.isSafeInteger(minimumEnd) &&
+          { template: { path, startLine, endLine: minimumEnd, content: '<existing excerpt>' } }),
         expected: `a range covering the excerpt with at most ${maxExcerptLines} lines`,
         correction,
         message: `${path} excerpt contains ${lines} line${lines === 1 ? '' : 's'}, but range ${startLine}–${endLine} ${range}. ${correction}`,

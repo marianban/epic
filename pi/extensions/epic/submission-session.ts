@@ -1,3 +1,8 @@
+import {
+  RejectedSubmissions,
+  type SubmissionRepeat,
+} from './submission-retries.ts'
+import { correctedSubmission } from './submission-examples.ts'
 import type { Schema } from '@earendil-works/pi-schema'
 import type { PlanValidationIssue } from './plan-validation-error.ts'
 import { submissionIssues } from './submission-diagnostics.ts'
@@ -15,11 +20,13 @@ export interface SubmissionAttempt {
   callId: string
   issues: PlanValidationIssue[]
   accepted: boolean
+  repeat?: SubmissionRepeat
 }
 /** Both Pi and the parent independently validate the original, uncoerced call. */
 export class SubmissionSession<T> {
   readonly contract: SubmissionContract<T>
   private pending?: { id: string; args: unknown }
+  private readonly rejected = new RejectedSubmissions()
   private readonly seen = new Set<string>()
   readonly submissions: SubmissionAttempt[] = []
   lastRejection?: { args: unknown; issues: PlanValidationIssue[] }
@@ -49,11 +56,21 @@ export class SubmissionSession<T> {
       return this.contract.validate(value)
     } catch (error) {
       const errors = submissionIssues(error, value)
+      const repeat = this.rejected.compare(
+        { args: value, issues: errors },
+        this.lastRejection,
+        this.submissions.length
+      )
       const remaining =
         this.contract.maxSubmissions - this.submissions.length - 1
       throw new Error(
         JSON.stringify({
           issues: errors,
+          repeat,
+          exampleSubmission:
+            repeat && remaining > 0
+              ? correctedSubmission(this.contract, value, errors)
+              : undefined,
           remainingCorrections: Number.isFinite(remaining) ? remaining : null,
         }),
         { cause: error }
@@ -112,6 +129,7 @@ export class SubmissionSession<T> {
         throw new Error('Post-terminal submission was not canceled.')
       return
     }
+    let repeat: SubmissionRepeat | undefined
     let errors: PlanValidationIssue[] = []
     if (event.isError === true) {
       try {
@@ -125,6 +143,12 @@ export class SubmissionSession<T> {
         ]
       } catch (error) {
         errors = submissionIssues(error, args)
+        repeat = this.rejected.compare(
+          { args, issues: errors },
+          this.lastRejection,
+          this.submissions.length
+        )
+        this.rejected.remember(args, this.submissions.length + 1)
       }
     } else {
       const value = this.contract.validate(args)
@@ -150,7 +174,12 @@ export class SubmissionSession<T> {
       }
       this.value = value
     }
-    const attempt = { callId: id, accepted: !!this.value, issues: errors }
+    const attempt = {
+      callId: id,
+      accepted: !!this.value,
+      issues: errors,
+      ...(repeat && { repeat }),
+    }
     this.lastRejection = attempt.accepted ? undefined : { args, issues: errors }
     this.submissions.push(attempt)
     return attempt

@@ -46,6 +46,7 @@ export function sourceReviewContract(root: string, ids: string[]) {
           issues.push({
             path: path + '.references',
             code: 'missing_references',
+            template: [{ path: '<verified repository path>', startLine: '<first line>', endLine: '<last line>' }],
             message: 'Cite source lines for ' + result.obligationId,
             expected: 'at least one reference',
             correction:
@@ -73,6 +74,10 @@ export function sourceReviewContract(root: string, ids: string[]) {
         issues.push({
           path: 'results',
           code: 'missing_obligations',
+          template: [...remaining].map(obligationId => ({
+            obligationId, outcome: '<pass, fail or inconclusive>',
+            explanation: '<explain the source trace or gap>',
+          })),
           expected: JSON.stringify(ids),
           message: 'Missing source obligations: ' + [...remaining].join(', '),
           correction: 'Add a result for each missing obligation.',

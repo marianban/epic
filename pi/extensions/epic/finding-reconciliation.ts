@@ -1,3 +1,4 @@
+import { reconciliationExample } from './submission-examples.ts'
 import { collectRepairGroupIssues } from './repair-group-validation.ts'
 import { renderPrompt } from './prompt-template.ts'
 import type { ReviewResult } from './types.ts'
@@ -61,6 +62,11 @@ export function validateReconciliation(
     issues.push({ path: 'reconciliation', code: 'disposition_coverage', message,
       received: result.reconciliation.map(d => d.id),
       expected: JSON.stringify([...open.keys()]),
+      ...reconciliationExample([...open.keys()], result.reconciliation, id => ({
+        id,
+        disposition: feedback.has(id) ? 'open' : '<choose disposition from current evidence>',
+        reason: '<explain the assessment>',
+      })),
       correction: open.size ? 'Supply one disposition for each expected ID and no others.' : 'Submit "reconciliation": [].' })
 
   }

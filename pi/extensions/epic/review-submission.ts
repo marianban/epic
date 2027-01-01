@@ -81,6 +81,7 @@ function rangeIssues(
           {
             path: `${path}[${index}].lineEnd`,
             code: 'invalid_range',
+            template: lineStart,
             expected: `at least ${lineStart}`,
             correction: 'Increase lineEnd or correct lineStart.',
             message: 'lineEnd must be greater than or equal to lineStart.',

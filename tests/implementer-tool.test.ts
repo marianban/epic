@@ -129,5 +129,17 @@ test('only eligible command IDs and nonempty probe evidence can be submitted', a
     implementerToolName, pi => registerImplementerTools(pi, false, reportableCommands),
     new AgentOutputCollector({ browserSmoke: false, reportableCommands }))
   assert.equal(run.errors.length, 2)
+  assert.equal(JSON.parse(JSON.parse(run.errors[0])[0].text).issues[0].template, 'AC5:O1')
   assert.deepEqual(run.output.implementation, valid)
+})
+
+test('unlimited implementation retries recognize nonconsecutive repeats without changing the budget', async t => {
+  const bad = { ...result, checks: 3 }
+  const run = await runSubmissionTool(t, [[bad], [{ ...result, checks: 4 }], [bad], [result]],
+    implementerToolName, pi => registerImplementerTools(pi, false), new AgentOutputCollector({ browserSmoke: false }))
+  const feedback = JSON.parse(JSON.parse(run.errors[2])[0].text)
+  assert.equal(feedback.repeat.previousAttempt, 1)
+  assert.equal(feedback.repeat.kind, 'identical_submission')
+  assert.equal(feedback.remainingCorrections, null)
+  assert.deepEqual(run.output.implementation, result)
 })

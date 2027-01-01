@@ -120,6 +120,18 @@ test('semantic rejections also receive feedback and exhaust the submission allow
   assert.equal(result.output.acceptancePlan?.exhausted, true)
   assert.equal(result.output.acceptancePlan?.submissions.length, 3)
   assert.match(result.errors[0], /expected scenario version 1/)
+  const [first, second, last] = result.errors.map(error => JSON.parse(JSON.parse(error)[0].text))
+  assert.equal(first.repeat, undefined)
+  assert.equal(first.issues[0].example, 1)
+  assert.equal(second.repeat.kind, 'identical_submission')
+  assert.equal(second.repeat.previousAttempt, 1)
+  assert.deepEqual(second.repeat.paths, ['version'])
+  assert.deepEqual(second.exampleSubmission, plan())
+  assert.deepEqual(second.repeat, result.output.acceptancePlan?.submissions[1].repeat)
+  assert.equal(last.repeat.previousAttempt, 2)
+  assert.equal(last.remainingCorrections, 0)
+  assert.equal(last.exampleSubmission, undefined)
+  assert.equal(result.output.acceptancePlan?.plan, undefined)
 })
 
 test('acceptance stops later submissions in the same tool batch', async (t) => {

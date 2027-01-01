@@ -76,15 +76,16 @@ export function planSemanticIssues(
   usable: FieldUsable
 ): PlanValidationIssue[] {
   const issues: PlanValidationIssue[] = []
-  const add = (path: string, code: string, message: string) => {
-    issues.push({ path, code, message })
+  const add = (path: string, code: string, message: string, example?: unknown) => {
+    issues.push({ path, code, message, ...(example !== undefined && { example }) })
   }
   if (!isPlanObject(value)) return issues
   if (usable('criterionVersion') && value.criterionVersion !== criterionVersion)
     add(
       'criterionVersion',
       'changed_criteria',
-      `expected frozen criterion version ${criterionVersion}; received ${value.criterionVersion}`
+      `expected frozen criterion version ${criterionVersion}; received ${value.criterionVersion}`,
+      criterionVersion
     )
   if (
     usable('criteria') &&
@@ -93,7 +94,8 @@ export function planSemanticIssues(
     add(
       'criteria',
       'changed_criteria',
-      `expected unchanged frozen criteria ${JSON.stringify(criteria)}; received ${JSON.stringify(value.criteria)}`
+      `expected unchanged frozen criteria ${JSON.stringify(criteria)}; received ${JSON.stringify(value.criteria)}`,
+      criteria
     )
   if (
     scenarioVersion !== undefined &&
@@ -103,7 +105,8 @@ export function planSemanticIssues(
     add(
       'version',
       'unexpected_version',
-      `expected scenario version ${scenarioVersion}; received ${value.version}`
+      `expected scenario version ${scenarioVersion}; received ${value.version}`,
+      scenarioVersion
     )
   if (isPlanObject(value.fileHints)) {
     const seen = new Set<string>()

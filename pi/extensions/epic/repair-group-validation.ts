@@ -30,10 +30,12 @@ export function collectRepairGroupIssues(
     for (const [i, id] of group.ids.entries()) {
       if (!eligible.delete(id)) {
         const repeated = used.has(id)
+        const prefixed = 'review:' + id
         issues.push({
           path: `${path}.ids[${i}]`,
           code: repeated ? 'duplicate_repair_id' : 'invalid_repair_id',
           expected: JSON.stringify([...eligible]),
+          ...(eligible.has(prefixed) && !group.ids.includes(prefixed) && { template: prefixed }),
           correction: 'Choose an unused actionable ID or omit the group.',
           message: repeated
             ? `${path}.ids repeats ${id}. Use each ID once across all repair groups.`

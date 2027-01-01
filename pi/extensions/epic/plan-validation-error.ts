@@ -5,6 +5,8 @@ export interface PlanValidationIssue {
   expected?: string
   correction?: string
   received?: unknown
+  example?: unknown
+  template?: unknown
 }
 
 export function formatPlanIssues(issues: PlanValidationIssue[]): string {

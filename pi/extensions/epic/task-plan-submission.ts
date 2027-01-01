@@ -1,7 +1,7 @@
 import { arr, obj } from '@earendil-works/pi-schema'
 import { contract, text } from './submission-contract.ts'
 import { taskCheckIssues } from './task-check-policy.ts'
-import { PlanValidationError } from './plan-validation-error.ts'
+import { PlanValidationError, type PlanValidationIssue } from './plan-validation-error.ts'
 
 const list = arr(text)
 const required = arr(text, { minItems: 1 })
@@ -33,17 +33,18 @@ export function taskPlanContract(context: TaskPlanContext) {
     maxSubmissions: context.maxSubmissions,
     constrainedSampling: false,
     validate({ tasks }) {
-      const issues = taskCheckIssues(
+      const issues: PlanValidationIssue[] = taskCheckIssues(
         tasks,
         context.availableChecks,
         context.finalAvailableChecks
       )
       const ids = new Set<string>()
       tasks.forEach(({ id, acceptanceCriteria, requiredChecks, deferredChecks }, i) => {
-        function reject(field: string, message: string) {
+        function reject(field: string, message: string, example?: string[]) {
           issues.push({
             path: 'tasks[' + i + '].' + field,
             code: 'invalid_task',
+            ...(example && { example }),
             message,
           })
         }
@@ -58,9 +59,9 @@ export function taskPlanContract(context: TaskPlanContext) {
         })
         const required = new Set(requiredChecks)
         if (required.size !== requiredChecks.length)
-          reject('requiredChecks', 'Task contains duplicate required checks.')
+          reject('requiredChecks', 'Task contains duplicate required checks.', [...required])
         if (new Set(deferredChecks).size !== deferredChecks.length)
-          reject('deferredChecks', 'Task contains duplicate deferred checks.')
+          reject('deferredChecks', 'Task contains duplicate deferred checks.', [...new Set(deferredChecks)])
         if (deferredChecks.some((check) => required.has(check)))
           reject(
             'deferredChecks',

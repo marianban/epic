@@ -167,6 +167,7 @@ export function inspectReviewResult(
     issues.push({
       path: 'passed',
       code: 'verdict',
+      template: !actionable,
       expected: String(!actionable),
       message: actionable
         ? 'Reviewer passed semantic review with actionable findings.'

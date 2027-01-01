@@ -123,16 +123,20 @@ export function inspectionIssues(
     inspected.add(id)
   }
   const seen = new Set<string>()
+  const submitted = new Set(assessment.caseInspections.map(item => JSON.stringify([item.obligationId, item.caseId])))
+  const unused = targets.filter(t => !submitted.has(JSON.stringify([t.obligationId, t.caseId])))
   for (const [index, { obligationId, caseId }] of assessment.caseInspections.entries()) {
     const key = JSON.stringify([obligationId, caseId])
     const path = `caseInspections[${index}]`
     const problem = seen.has(key) ? 'Duplicate' :
       !targets.some(t => t.obligationId === obligationId && t.caseId === caseId) ? 'Unknown' : undefined
-    if (problem)
+    if (problem) {
+      const pair = unused.find(t => t.obligationId === obligationId) ?? unused[0]
       issues.push({ path, code: problem === 'Duplicate' ? 'duplicate_case' : 'unknown_case',
+        ...(pair && { template: { ...pair, status: '<supported or disputed>', reasoning: '<cite your inspection>' } }),
         received: [obligationId, caseId], expected: 'a unique requested obligation and case pair',
         correction: caseInstructions(targets), message: `${problem} browser case inspection ${key}. ${caseInstructions(targets)}` })
-    else if (!inspected.has(obligationId))
+    } else if (!inspected.has(obligationId))
       issues.push({ path: path + '.obligationId', code: 'uninspected_obligation',
         message: `Case inspection ${key} requires ${JSON.stringify(obligationId)} in inspectedObligationIds.` })
     seen.add(key)

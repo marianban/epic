@@ -3,13 +3,18 @@ import {
   type PlanValidationIssue,
 } from './plan-validation-error.ts'
 
-function receivedAt(args: unknown, path: string) {
+export function submittedField(args: unknown, path: string) {
   let value = args
   for (const part of path === '$' ? [] : (path.match(/[^.[\]]+/g) ?? [])) {
     if (!value || typeof value !== 'object' || !Object.hasOwn(value, part))
-      return '<missing>'
+      return undefined
     value = Reflect.get(value, part)
   }
+  return value
+}
+
+function receivedAt(args: unknown, path: string) {
+  const value = submittedField(args, path)
   // Avoid copying whole submissions, source bodies or arbitrary nested objects into diagnostics.
   if (Array.isArray(value)) return 'array of length ' + value.length
   if (value && typeof value === 'object') return '<object>'
