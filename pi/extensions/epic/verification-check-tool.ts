@@ -1,3 +1,4 @@
+import { describeIssues } from './submission-diagnostics.ts'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { arr, obj, type Static } from '@earendil-works/pi-schema'
 import { text } from './submission-contract.ts'
@@ -19,8 +20,7 @@ export function registerCheckTool(pi: ExtensionAPI) {
       'Compile Node bodies or parse shell commands without executing or spending a submission attempt.',
     parameters,
     async execute(_id, { checks }: Static<typeof parameters>, signal) {
-      if (new Set(checks.map((c) => c.id)).size !== checks.length)
-        throw new Error('Duplicate check ID.')
+      const seen = new Set<string>()
       const results = checks.map(({ id, execution }, i) => {
         signal?.throwIfAborted()
         const issues = executionIssues(
@@ -28,7 +28,20 @@ export function registerCheckTool(pi: ExtensionAPI) {
           'checks[' + i + '].execution',
           true
         )
-        return { id, valid: !issues.length, issues }
+        if (seen.has(id))
+          issues.push({
+            path: `checks[${i}].id`,
+            code: 'duplicate_check',
+            message: 'Duplicate check ID ' + id,
+            expected: 'a unique check ID',
+            correction: 'Give this check a distinct ID.',
+          })
+        seen.add(id)
+        return {
+          id,
+          valid: !issues.length,
+          issues: describeIssues(issues, { checks }),
+        }
       })
       const details = { valid: results.every((r) => r.valid), results }
       return {

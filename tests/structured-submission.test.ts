@@ -519,3 +519,70 @@ test('unstructured evidence requires an empty case list and rejects probe IDs', 
   assert.match(result.errors[1], /Unknown browser case inspection.*probe-id.*caseInspections: \[\]/)
   assert.deepEqual(result.output.submission?.value, accepted)
 })
+
+
+test('one rejected browser review reports independent corrections and accepts one corrected retry', async t => {
+  const valid = { result: review, inspectedObligationIds: ['layout'], caseInspections: [], limitations: [] }
+  const invalid = {
+    ...valid,
+    inspectedObligationIds: ['old', 'layout', 'layout'],
+    caseInspections: [{ obligationId: 'layout', caseId: 'old', status: 'supported', reasoning: 'Checked' }],
+    result: {
+      ...review,
+      passed: false,
+      reconciliation: [{ id: 'old', disposition: 'resolved', reason: 'Previously resolved', evidence: 'Inspected' }],
+      repairGroups: [{ ids: ['unknown', 'also-unknown'], rationale: 'Related', constraints: 'Keep layout' }],
+    },
+  }
+  const submission = { kind: 'browser_evidence_review' as const, ids: ['layout'], cases: [], context }
+  const result = await run(t, submission, [[invalid], [valid]])
+  assert.equal(result.errors.length, 1)
+  const [feedback] = JSON.parse(result.errors[0])
+  const { issues, remainingCorrections } = JSON.parse(feedback.text)
+  assert.equal(remainingCorrections, 2)
+  assert.deepEqual(issues.map((i: { path: string }) => i.path), [
+    'inspectedObligationIds[0]', 'inspectedObligationIds[2]', 'caseInspections[0]',
+    'result.passed', 'result.reconciliation', 'result.repairGroups[0].ids[0]', 'result.repairGroups[0].ids[1]',
+  ])
+  for (const issue of issues) {
+    assert.ok(issue.code && issue.message && issue.expected && issue.correction)
+    assert.ok(Object.hasOwn(issue, 'received'))
+  }
+  assert.equal(issues[3].received, false)
+  assert.equal(issues[3].expected, 'true')
+  assert.deepEqual(issues[4].received, ['old'])
+  assert.equal(issues[4].expected, '[]')
+  assert.match(issues[4].correction, /"reconciliation": \[\]/)
+  assert.deepEqual(result.output.submission, { kind: submission.kind, value: valid })
+})
+
+test('schema errors leave independent browser inspection checks usable', async t => {
+  const valid = { result: review, inspectedObligationIds: [], caseInspections: [], limitations: [] }
+  const invalid = { ...valid, result: { ...review, summary: ' ', passed: 'yes' }, inspectedObligationIds: ['bad'] }
+  const result = await run(t, { kind: 'browser_evidence_review', ids: [], cases: [], context }, [[invalid], [valid]])
+  const [feedback] = JSON.parse(result.errors[0])
+  const { issues } = JSON.parse(feedback.text)
+  assert.deepEqual(issues.map((i: { path: string }) => i.path).sort(), ['inspectedObligationIds[0]', 'result.passed', 'result.summary'])
+  assert.equal(issues.find((i: { code: string }) => i.code === 'pattern').expected, 'non-blank text')
+  assert.deepEqual(result.output.submission?.value, valid)
+})
+
+test('source review collects independent coverage and reference issues', async t => {
+  const result = await run(t, { kind: 'source_review', root: process.cwd(), ids: ['first', 'second'] }, [
+    [{ results: [
+      { obligationId: 'first', outcome: 'pass', explanation: 'Checked' },
+      { obligationId: 'first', outcome: 'fail', explanation: 'Checked', references: [
+        { path: '../outside', startLine: 1, endLine: 2 },
+        { path: 'package.json', startLine: 2, endLine: 1 },
+      ] },
+    ] }],
+    [{ results: ['first', 'second'].map(obligationId => ({ obligationId, outcome: 'inconclusive', explanation: 'No trace' })) }],
+  ])
+  const [feedback] = JSON.parse(result.errors[0])
+  const { issues } = JSON.parse(feedback.text)
+  assert.deepEqual(issues.map((i: { path: string }) => i.path), [
+    'results[0].references', 'results[1].obligationId', 'results[1].references[0]', 'results[1].references[1]', 'results',
+  ])
+  assert.equal(result.errors.length, 1)
+  assert.ok(result.output.submission)
+})

@@ -1,8 +1,6 @@
 import type { Schema } from '@earendil-works/pi-schema'
-import {
-  PlanValidationError,
-  type PlanValidationIssue,
-} from './plan-validation-error.ts'
+import type { PlanValidationIssue } from './plan-validation-error.ts'
+import { submissionIssues } from './submission-diagnostics.ts'
 
 export interface SubmissionContract<T> {
   toolName: string
@@ -18,18 +16,6 @@ export interface SubmissionAttempt {
   issues: PlanValidationIssue[]
   accepted: boolean
 }
-function issues(error: unknown): PlanValidationIssue[] {
-  return error instanceof PlanValidationError
-    ? error.issues
-    : [
-        {
-          path: '$',
-          code: 'invalid_submission',
-          message: error instanceof Error ? error.message : String(error),
-        },
-      ]
-}
-
 /** Both Pi and the parent independently validate the original, uncoerced call. */
 export class SubmissionSession<T> {
   readonly contract: SubmissionContract<T>
@@ -62,7 +48,7 @@ export class SubmissionSession<T> {
     try {
       return this.contract.validate(value)
     } catch (error) {
-      const errors = issues(error)
+      const errors = submissionIssues(error, value)
       const remaining =
         this.contract.maxSubmissions - this.submissions.length - 1
       throw new Error(
@@ -138,7 +124,7 @@ export class SubmissionSession<T> {
           },
         ]
       } catch (error) {
-        errors = issues(error)
+        errors = submissionIssues(error, args)
       }
     } else {
       const value = this.contract.validate(args)

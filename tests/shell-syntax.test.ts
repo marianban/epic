@@ -49,7 +49,7 @@ test('child guard offers single and batch syntax checks with per-command diagnos
           id: 'ok',
           execution: { kind: 'node', source: 'throw Error("never run")' },
         },
-        { id: 'bad', execution: { kind: 'node', source: 'return /[/' } },
+        { id: 'ok', execution: { kind: 'node', source: 'return /[/' } },
         {
           id: 'shell',
           execution: {
@@ -70,6 +70,8 @@ test('child guard offers single and batch syntax checks with per-command diagnos
     ),
     [true, false, false]
   )
+  const batchResults = compiled.details as { results: { issues: { code: string }[] }[] }
+  assert.deepEqual(batchResults.results[1].issues.map(issue => issue.code), ['invalid_javascript', 'duplicate_check'])
   const tool = tools.find((t) => t.name === 'validate_shell_command')
   assert.ok(tool)
   const execute = (args: object) =>

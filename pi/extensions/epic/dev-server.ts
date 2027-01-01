@@ -1,3 +1,4 @@
+import { PlanValidationError } from './plan-validation-error.ts'
 import { spawn, type ChildProcess } from 'node:child_process'
 import type {
   DevServerDiagnostics,
@@ -14,6 +15,14 @@ export interface DevServerOptions {
   maxOutputBytes: number
   fetch?: typeof globalThis.fetch
   spawn?: typeof spawn
+}
+
+function invalidServerUrl(message: string): never {
+  throw new PlanValidationError([{
+    path: 'devServer.url', code: 'invalid_server_url', message,
+    expected: 'a loopback HTTP or HTTPS URL',
+    correction: 'Use the local URL served by the supplied command.',
+  }])
 }
 
 export function validateDevServerLaunchSpec(
@@ -42,17 +51,17 @@ export function validateDevServerLaunchSpec(
       'Implementer result devServer.readySelector must be non-empty.'
     )
   if (typeof item.url !== 'string')
-    throw new Error('Implementer result devServer.url must be a string.')
+    invalidServerUrl('Implementer result devServer.url must be a string.')
   let url: URL
   try {
     url = new URL(item.url)
   } catch {
-    throw new Error('Implementer result devServer.url must be a valid URL.')
+    invalidServerUrl('Implementer result devServer.url must be a valid URL.')
   }
   if (!['http:', 'https:'].includes(url.protocol))
-    throw new Error('Implementer result devServer.url must use HTTP or HTTPS.')
+    invalidServerUrl('Implementer result devServer.url must use HTTP or HTTPS.')
   if (!['127.0.0.1', '::1', 'localhost'].includes(url.hostname))
-    throw new Error('Implementer result devServer.url must target loopback.')
+    invalidServerUrl('Implementer result devServer.url must target loopback.')
   return {
     command: item.command,
     args: item.args as string[],

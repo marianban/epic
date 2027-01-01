@@ -2,6 +2,9 @@ export interface PlanValidationIssue {
   path: string
   code: string
   message: string
+  expected?: string
+  correction?: string
+  received?: unknown
 }
 
 export function formatPlanIssues(issues: PlanValidationIssue[]): string {
@@ -18,6 +21,9 @@ export function syntaxIssue(
   return {
     path,
     code,
+    expected,
+    correction,
+    received: observed,
     message: `${observed} — Expected ${expected}. ${correction}`,
   }
 }

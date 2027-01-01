@@ -1,3 +1,5 @@
+import { schemaIssues } from './submission-contract.ts'
+import { PlanValidationError } from './plan-validation-error.ts'
 import type { SubmissionContract } from './submission-session.ts'
 import { arr, compile, obj, oneOf, opt, str } from '@earendil-works/pi-schema'
 import { validateImplementerResult } from './implementer-result.ts'
@@ -44,10 +46,11 @@ export function implementationContract(
     constrainedSampling: { type: 'json_schema', strict: 'prefer' },
     maxSubmissions: Infinity,
     validate(value) {
-      if (!validator.check(value))
-        throw new Error(
-          `Invalid implementation submission: ${JSON.stringify(validator.errors(value))}`
-        )
+      if (!validator.check(value)) {
+        const error = new PlanValidationError(schemaIssues(validator, value))
+        error.message = 'Invalid implementation submission: ' + error.message
+        throw error
+      }
       return validateImplementerResult(value, browserSmoke)
     },
     acknowledgement: () => ({ kind: implementerResultKind }),

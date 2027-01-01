@@ -216,7 +216,8 @@ export async function prepareAcceptancePlan(
         if (!outcome.plan && !outcome.protocolError && outcome.lastRejection) {
           category = 'storage'
           record.pendingCorrection = {
-            ...outcome.lastRejection,
+            args: outcome.lastRejection.args,
+            issues: outcome.lastRejection.issues.map(({ path, code, message }) => ({ path, code, message })),
             criterionVersion: context.criterionVersion,
             scenarioVersion: context.scenarioVersion,
           }

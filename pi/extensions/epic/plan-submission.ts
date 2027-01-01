@@ -13,7 +13,7 @@ import { contract, text } from './submission-contract.ts'
 import { renderPlan } from './plan-renderer.ts'
 import {
   validatePlanCompleteness,
-  validatePlanRevision,
+  revisionErrors,
   extractReviewInstructions,
 } from './plan-review.ts'
 
@@ -41,7 +41,7 @@ export type PlanContext =
   | { mode: 'draft'; scoutRound: number; maxScoutRounds: number }
   | { mode: 'revision'; current: string }
 
-function validateScope(scope: ImplementationPlan['scope']) {
+function scopeIssues(scope: ImplementationPlan['scope']) {
   const issues: PlanValidationIssue[] = []
   for (const [section, entries] of Object.entries(scope)) {
     entries.forEach((entry, index) => {
@@ -55,7 +55,7 @@ function validateScope(scope: ImplementationPlan['scope']) {
       }
     })
   }
-  if (issues.length) throw new PlanValidationError(issues)
+  return issues
 }
 
 export function planContract(context: PlanContext) {
@@ -71,18 +71,16 @@ export function planContract(context: PlanContext) {
     constrainedSampling: false,
     validate(result) {
       if (result.status === 'needs_more_context') return
-      validateScope(result.plan.scope)
+      const issues = scopeIssues(result.plan.scope)
       const markdown = renderPlan(result.plan)
-      if (context.mode === 'revision') {
-        validatePlanRevision(
-          context.current,
-          markdown,
-          extractReviewInstructions(context.current)
-        )
-      } else {
-        const validation = validatePlanCompleteness(markdown)
-        if (!validation.valid) throw new Error(validation.errors.join(' '))
+      const errors = context.mode === 'revision'
+        ? revisionErrors(context.current, markdown, extractReviewInstructions(context.current))
+        : validatePlanCompleteness(markdown).errors
+      for (const message of errors) {
+        if (issues.length && message.endsWith('Scope contains an absolute or parent-traversal path.')) continue
+        issues.push({ path: 'plan', code: 'invalid_plan', message })
       }
+      if (issues.length) throw new PlanValidationError(issues)
     },
   })
   // Present object parameters to providers. Both processes enforce the tagged union above.

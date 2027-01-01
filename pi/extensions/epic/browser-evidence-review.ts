@@ -1,3 +1,4 @@
+import { PlanValidationError, type PlanValidationIssue } from './plan-validation-error.ts'
 import type { CaseInspection } from './browser-case-review.ts'
 import { renderPrompt } from './prompt-template.ts'
 import { validateReviewResult } from './review-validation.ts'
@@ -98,26 +99,45 @@ export function validateBrowserInspection(
     throw new Error(
       'Invalid browser evidence inspection coverage or limitations.'
     )
+  const issues = inspectionIssues(assessment, ids, targets)
+  if (issues.length) throw new PlanValidationError(issues)
+  validateReviewResult(assessment.result)
+  return assessment
+}
+
+export function inspectionIssues(
+  assessment: Pick<BrowserEvidenceAssessment, 'inspectedObligationIds' | 'caseInspections'>,
+  ids: string[],
+  targets: InspectionTarget[]
+): PlanValidationIssue[] {
+  const issues: PlanValidationIssue[] = []
   const inspected = new Set<string>()
-  for (const id of assessment.inspectedObligationIds) {
+  for (const [index, id] of assessment.inspectedObligationIds.entries()) {
     const problem = !ids.includes(id) ? 'Unknown' : inspected.has(id) ? 'Duplicate' : undefined
     if (problem)
-      throw new Error(`${problem} inspected obligation ID ${JSON.stringify(id)}. Valid IDs are ${JSON.stringify(ids)}. List each inspected obligation once.`)
+      issues.push({
+        path: `inspectedObligationIds[${index}]`, code: problem === 'Unknown' ? 'unknown_obligation' : 'duplicate_obligation',
+        expected: JSON.stringify(ids), correction: 'List each inspected obligation once.',
+        message: `${problem} inspected obligation ID ${JSON.stringify(id)}. Valid IDs are ${JSON.stringify(ids)}. List each inspected obligation once.`,
+      })
     inspected.add(id)
   }
   const seen = new Set<string>()
-  for (const { obligationId, caseId } of assessment.caseInspections) {
+  for (const [index, { obligationId, caseId }] of assessment.caseInspections.entries()) {
     const key = JSON.stringify([obligationId, caseId])
-    if (seen.has(key))
-      throw new Error(`Duplicate browser case inspection ${key}. ${caseInstructions(targets)}`)
-    if (!targets.some(t => t.obligationId === obligationId && t.caseId === caseId))
-      throw new Error(`Unknown browser case inspection ${key}. ${caseInstructions(targets)}`)
-    if (!inspected.has(obligationId))
-      throw new Error(`Case inspection ${key} requires ${JSON.stringify(obligationId)} in inspectedObligationIds.`)
+    const path = `caseInspections[${index}]`
+    const problem = seen.has(key) ? 'Duplicate' :
+      !targets.some(t => t.obligationId === obligationId && t.caseId === caseId) ? 'Unknown' : undefined
+    if (problem)
+      issues.push({ path, code: problem === 'Duplicate' ? 'duplicate_case' : 'unknown_case',
+        received: [obligationId, caseId], expected: 'a unique requested obligation and case pair',
+        correction: caseInstructions(targets), message: `${problem} browser case inspection ${key}. ${caseInstructions(targets)}` })
+    else if (!inspected.has(obligationId))
+      issues.push({ path: path + '.obligationId', code: 'uninspected_obligation',
+        message: `Case inspection ${key} requires ${JSON.stringify(obligationId)} in inspectedObligationIds.` })
     seen.add(key)
   }
-  validateReviewResult(assessment.result)
-  return assessment
+  return issues
 }
 
 export function recordBrowserInspection(

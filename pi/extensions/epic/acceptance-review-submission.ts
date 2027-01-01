@@ -59,6 +59,9 @@ function validateReview(scope: ReviewScope, review: AcceptanceReview) {
   )
     issues.push({
       path: 'inspectedObligationIds',
+      received: inspectedObligationIds,
+      expected: JSON.stringify({ required, allowed: scope.ids }),
+      correction: 'List each required ID once and remove unknown or duplicate IDs.',
       code: 'coverage',
       message:
         'List all required obligations and any other inspected current obligations exactly once.',
@@ -73,6 +76,9 @@ function validateReview(scope: ReviewScope, review: AcceptanceReview) {
   )
     issues.push({
       path: 'reconciliation',
+      received: reconciliation.map(d => d.id),
+      expected: JSON.stringify(open),
+      correction: open.length ? 'Reconcile exactly the listed open IDs.' : 'Submit "reconciliation": [].',
       code: 'coverage',
       message:
         'Reconcile every prior open finding exactly once and no other IDs.',
@@ -122,7 +128,7 @@ function validateReview(scope: ReviewScope, review: AcceptanceReview) {
   if (approved !== (findings.length === 0))
     issues.push({
       path: 'approved',
-      code: 'verdict',
+      code: 'verdict', expected: String(!findings.length), correction: 'Match approved to the blocker count.',
       message: 'Approve exactly when there are no blocking findings.',
     })
   if (issues.length) throw new PlanValidationError(issues)

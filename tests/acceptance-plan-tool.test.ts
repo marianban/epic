@@ -474,6 +474,7 @@ test('free checks and counted submissions report matching syntax issues once', a
       return { id, valid: false, issues: [{
         path: `checks[${index}].execution.${field}`,
         code: issue.code, message: issue.message.slice(`Check ${id}: `.length),
+        expected: issue.expected, received: issue.received, correction: issue.correction,
       }] }
     }),
   })

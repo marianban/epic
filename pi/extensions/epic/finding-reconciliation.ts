@@ -1,7 +1,9 @@
+import { collectRepairGroupIssues } from './repair-group-validation.ts'
 import { renderPrompt } from './prompt-template.ts'
 import type { ReviewResult } from './types.ts'
 import type { FindingReviewContext, FindingReviewRecord, RegisteredFinding } from './verification-types.ts'
-import { validateReviewResult } from './review-validation.ts'
+import { PlanValidationError, type PlanValidationIssue } from './plan-validation-error.ts'
+import { inspectReviewResult } from './review-validation.ts'
 
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && !!value.trim()
 const localId = (id: string) => /^new:[1-9]\d*$/.test(id)
@@ -24,7 +26,8 @@ export function validateReconciliation(
   value: unknown,
   allowLocalIds: boolean
 ) {
-  const result = validateReviewResult(value)
+  const issues: PlanValidationIssue[] = []
+  const result = inspectReviewResult(value, issues)
   const open = new Map(context.findings.map((f) => [f.id, f]))
   if (
     open.size !== context.findings.length ||
@@ -35,9 +38,10 @@ export function validateReconciliation(
   if (JSON.stringify(active) !== JSON.stringify(context.findings))
     throw new Error('Stale finding review context.')
   const feedback = new Map<string, ReviewResult['findings'][number]>()
-  for (const finding of result.findings) {
+  for (const [index, finding] of result.findings.entries()) {
     if (feedback.has(finding.id))
-      throw new Error(`Repeated finding ID ${finding.id}. Use each ID once in findings.`)
+      issues.push({ path: `findings[${index}].id`, code: 'duplicate_finding',
+        message: `Repeated finding ID ${finding.id}. Use each ID once in findings.` })
     feedback.set(finding.id, finding)
   }
   const dispositions = new Map(result.reconciliation.map((d) => [d?.id, d]))
@@ -48,73 +52,61 @@ export function validateReconciliation(
       const status = registry.find(f => f.id === id)?.status
       return id + (status ? ' (already ' + status + ')' : localId(id) ? ' (new finding)' : ' (unknown)')
     })
-    throw new Error([
+    const message = [
       `Expected ${open.size} dispositions in reconciliation, received ${dispositions.size}.`,
       missing.length && 'Add exactly one disposition for each missing open ID: ' + missing.join(', ') + '.',
       extra.length && 'Remove from reconciliation: ' + details.join(', ') + '.',
       !open.size && 'Submit "reconciliation": [].',
-    ].filter(Boolean).join(' '))
+    ].filter(Boolean).join(' ')
+    issues.push({ path: 'reconciliation', code: 'disposition_coverage', message,
+      received: result.reconciliation.map(d => d.id),
+      expected: JSON.stringify([...open.keys()]),
+      correction: open.size ? 'Supply one disposition for each expected ID and no others.' : 'Submit "reconciliation": [].' })
+
   }
-  for (const [id, d] of dispositions) {
+  for (const [index, d] of result.reconciliation.entries()) {
+    const { id } = d
+    if (!open.has(id)) continue
+    const path = `reconciliation[${index}].disposition`
     if ((d.disposition === 'open') !== feedback.has(id))
-      throw new Error(d.disposition === 'open'
+      issues.push({ path, code: 'disposition_feedback', message: d.disposition === 'open'
         ? `Add updated feedback for open ID ${id} to findings.`
-        : `Remove ${id} from findings because its disposition is ${d.disposition}.`)
+        : `Remove ${id} from findings because its disposition is ${d.disposition}.` })
     if ((id === context.targetId || context.additionalTargets?.includes(id)) && d.disposition === 'not_assessed')
-      throw new Error(`Focused target ${id} requires assessment. Choose open, resolved or superseded instead of not_assessed.`)
+      issues.push({ path, code: 'unassessed_target',
+        message: `Focused target ${id} requires assessment. Choose open, resolved or superseded instead of not_assessed.` })
   }
   if (context.targetId && !open.has(context.targetId))
     throw new Error('Unknown semantic repair target.')
   const resolved = new Set(context.resolved?.map(f => f.id))
   if (context.resolved && JSON.stringify(context.resolved) !== JSON.stringify(registry.filter(f => f.status === 'resolved')))
     throw new Error('Stale resolved finding context.')
-  const eligible = new Set(context.repairCandidates)
-  for (const finding of feedback.values()) {
-    if (finding.severity !== 'suggestion') eligible.add('review:' + finding.id)
-    if (resolved.has(finding.id)) {
+  for (const [index, finding] of result.findings.entries()) {
+    const path = `findings[${index}]`
+    const { id } = finding
+    if (resolved.has(id)) {
       if (!nonEmpty(finding.reopenEvidence))
-        throw new Error('Reopening requires changed inputs or new evidence.')
+        issues.push({ path: path + '.reopenEvidence', code: 'missing_reopen_evidence',
+          message: 'Reopening requires changed inputs or new evidence.' })
     } else if (finding.reopenEvidence !== undefined)
-      throw new Error('Only resolved findings can be reopened.')
+      issues.push({ path: path + '.reopenEvidence', code: 'unexpected_reopen_evidence',
+        message: 'Only resolved findings can be reopened. Remove reopenEvidence.' })
+    if (!open.has(id) && !resolved.has(id) &&
+        (registry.some(f => f.id === id) || allowLocalIds !== localId(id)))
+      issues.push({ path: path + '.id', code: 'invalid_finding_id', message: allowLocalIds
+        ? 'New finding requires a fresh response-local ID such as new:1.'
+        : 'Persisted findings require distinct permanent IDs.' })
   }
-  const used = new Set<string>()
-  for (const [index, group] of (result.repairGroups ?? []).entries()) {
-    const path = `repairGroups[${index}]`
-    if (!Array.isArray(group.ids) || group.ids.length < 2)
-      throw new Error(`${path}.ids requires at least two distinct current actionable IDs. Omit single-item groups.`)
-    for (const field of ['rationale', 'constraints'] as const)
-      if (!nonEmpty(group[field])) throw new Error(`Provide non-empty ${path}.${field}.`)
-    for (const id of group.ids) {
-      if (used.has(id)) throw new Error(`${path}.ids repeats ${id}. Use each ID once across all repair groups.`)
-      if (!eligible.has(id))
-        throw new Error(`${path}.ids contains invalid ID ${id}. Choose distinct current actionable IDs from ${JSON.stringify([...eligible])} or omit the group.`)
-      eligible.delete(id)
-      used.add(id)
-    }
+  collectRepairGroupIssues(result, context, issues)
+  for (const [index, d] of result.reconciliation.entries()) {
+    if (d.disposition !== 'superseded' || !d.canonicalId || !open.has(d.id)) continue
+    const canonical = d.canonicalId
+    if (canonical === d.id ||
+        !(feedback.has(canonical) || dispositions.get(canonical)?.disposition === 'not_assessed'))
+      issues.push({ path: `reconciliation[${index}].canonicalId`, code: 'invalid_canonical',
+        message: 'Supersession must reference a canonical open finding, without cycles or chains.' })
   }
-  for (const id of feedback.keys()) {
-    if (
-      !open.has(id) && !resolved.has(id) &&
-      (registry.some((f) => f.id === id) ||
-        (allowLocalIds && !localId(id)) ||
-        (!allowLocalIds && localId(id)))
-    )
-      throw new Error('New finding requires a fresh response-local ID.')
-  }
-  for (const d of dispositions.values()) {
-    if (d.disposition !== 'superseded') continue
-    const canonical = d.canonicalId as string
-    if (
-      canonical === d.id ||
-      !(
-        feedback.has(canonical) ||
-        dispositions.get(canonical)?.disposition === 'not_assessed'
-      )
-    )
-      throw new Error(
-        'Supersession must reference a canonical open finding, without cycles or chains.'
-      )
-  }
+  if (issues.length) throw new PlanValidationError(issues)
   return { result, open, feedback }
 }
 

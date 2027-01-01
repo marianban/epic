@@ -93,16 +93,12 @@ export function validatePlanForApproval(
   return { ...validation, errors, valid: errors.length === 0 }
 }
 
-export function validatePlanRevision(
+export function revisionErrors(
   previousPlan: string,
   revisedPlan: string,
   instructions: PlanReviewInstruction[]
-): void {
-  if (extractReviewInstructions(revisedPlan).length > 0)
-    throw new Error('Planner revision left unresolved R: comments in plan.md.')
-  const validation = validatePlanCompleteness(revisedPlan)
-  if (!validation.valid)
-    throw new Error(`Invalid revised plan: ${validation.errors.join(' ')}`)
+): string[] {
+  const errors = validatePlanCompleteness(revisedPlan).errors
   for (const instruction of instructions) {
     const terms = instruction.text
       .toLowerCase()
@@ -113,15 +109,16 @@ export function validatePlanRevision(
       terms.length > 0 &&
       !terms.some((term) => revisedPlan.toLowerCase().includes(term))
     ) {
-      throw new Error(
+      errors.push(
         `Revision does not appear to address review instruction: ${instruction.text}`
       )
     }
   }
   if (revisedPlan.trim() === previousPlan.trim())
-    throw new Error(
+    errors.push(
       'Planner returned an unchanged plan for a requested revision.'
     )
+  return errors
 }
 
 export function hashPlan(markdown: string): string {

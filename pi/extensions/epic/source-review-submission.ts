@@ -1,3 +1,7 @@
+import {
+  PlanValidationError,
+  type PlanValidationIssue,
+} from './plan-validation-error.ts'
 import { arr, int, obj, oneOf, opt } from '@earendil-works/pi-schema'
 import { contract, text } from './submission-contract.ts'
 import { bindSourceRange } from './source-path.ts'
@@ -25,19 +29,55 @@ export function sourceReviewContract(root: string, ids: string[]) {
     constrainedSampling: false,
     validate({ results }) {
       const remaining = new Set(ids)
-      for (const result of results) {
+      const issues: PlanValidationIssue[] = []
+      for (const [index, result] of results.entries()) {
+        const path = `results[${index}]`
         if (!remaining.delete(result.obligationId))
-          throw new Error(
-            'Unexpected or duplicate source obligation: ' + result.obligationId
-          )
+          issues.push({
+            path: path + '.obligationId',
+            code: 'unexpected_obligation',
+            expected: JSON.stringify(ids),
+            correction: 'Use each requested ID once.',
+            message:
+              'Unexpected or duplicate source obligation: ' +
+              result.obligationId,
+          })
         if (result.outcome !== 'inconclusive' && !result.references?.length)
-          throw new Error('Cite source lines for ' + result.obligationId)
-        for (const ref of result.references ?? []) bindSourceRange(root, ref)
+          issues.push({
+            path: path + '.references',
+            code: 'missing_references',
+            message: 'Cite source lines for ' + result.obligationId,
+            expected: 'at least one reference',
+            correction:
+              'Supply path, startLine and endLine for the source trace.',
+          })
+        for (const [i, ref] of (result.references ?? []).entries()) {
+          try {
+            bindSourceRange(root, ref)
+          } catch (error) {
+            if (!(error instanceof Error)) throw error
+            issues.push({
+              path: `${path}.references[${i}]`,
+              code: 'invalid_reference',
+              received: ref,
+              expected:
+                'a readable repository source file and valid inclusive line range',
+              correction:
+                'Check the relative path and line numbers against the current file.',
+              message: error.message,
+            })
+          }
+        }
       }
       if (remaining.size)
-        throw new Error(
-          'Missing source obligations: ' + [...remaining].join(', ')
-        )
+        issues.push({
+          path: 'results',
+          code: 'missing_obligations',
+          expected: JSON.stringify(ids),
+          message: 'Missing source obligations: ' + [...remaining].join(', '),
+          correction: 'Add a result for each missing obligation.',
+        })
+      if (issues.length) throw new PlanValidationError(issues)
     },
   })
   // Both ends must see the same files at submission time.
