@@ -135,6 +135,29 @@ test('reopening a regression requires new evidence and replays under the origina
 test('repair group IDs must refer to current failures and cannot overlap', () => {
   const context = { ...findingReviewContext([], undefined), repairCandidates: ['criterion', 'check:lint'] }
   const group = { ids: ['criterion', 'check:lint'], rationale: 'Independent', constraints: 'Preserve sizing' }
-  for (const repairGroups of [[group, group], [{ ...group, ids: ['criterion', 'unknown'] }]])
-    assert.throws(() => reconcileFindings([], context, { ...result([], []), repairGroups }, 'r1', noIds, true), /distinct current actionable/)
+  const submit = (repairGroups: typeof group[]) =>
+    reconcileFindings([], context, { ...result([], []), repairGroups }, 'r1', noIds, true)
+  assert.throws(() => submit([group, group]), /repairGroups\[1\].ids repeats criterion/)
+  assert.throws(() => submit([{ ...group, ids: ['criterion', 'unknown'] }]), /invalid ID unknown.*check:lint/)
+  assert.throws(() => submit([{ ...group, constraints: '' }]), /repairGroups\[0\].constraints/)
+})
+
+test('resolved history and new findings need no dispositions', () => {
+  const registry = initial().findings
+  for (const entry of registry) entry.status = 'resolved'
+  const context = findingReviewContext(registry, undefined)
+  const submit = (entries: FindingDisposition[]) => reconcileFindings(registry, context,
+    result([finding('new:1')], entries), 'r2', () => 'f4', true)
+  assert.throws(() => submit([disposition('f1', 'resolved', { evidence: 'Fixed' })]),
+    /Expected 0 dispositions.*received 1.*f1 \(already resolved\).*"reconciliation": \[\]/)
+  assert.throws(() => submit([disposition('new:1', 'open')]), /new:1 \(new finding\)/)
+  assert.equal(submit([]).findings.at(-1)?.id, 'f4')
+})
+
+test('reconciliation distinguishes missing, unexpected and duplicate IDs', () => {
+  const registry = initial().findings
+  const submit = (...ids: string[]) => reconcileFindings(registry, findingReviewContext(registry, undefined),
+    result([], ids.map(id => disposition(id, 'not_assessed'))), 'r2', noIds, true)
+  assert.throws(() => submit('f1', 'f2', 'other'), /missing open ID: f3.*Remove from reconciliation: other/)
+  assert.throws(() => submit('f1', 'f2', 'f2'), /Duplicate reconciliation ID f2/)
 })

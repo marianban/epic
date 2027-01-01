@@ -58,6 +58,7 @@ export function summarizeVerificationCycle(cycle: VerificationCycle) {
     attempt: cycle.attempt,
     kind: cycle.kind,
     additionalTargets: cycle.additionalTargets,
+    fileHints: cycle.plan?.fileHints,
     approvedObligations: cycle.plan?.obligations,
     target: cycle.target,
     candidateRevision: cycle.candidateRevision,

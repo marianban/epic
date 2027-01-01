@@ -4,6 +4,7 @@ import type {
   PlanReviewInstruction,
   ScoutReport,
 } from './types.ts'
+import type { VerificationPlan } from './verification-contract.ts'
 import { extractReviewInstructions } from './plan-review.ts'
 import { renderPrompt } from './prompt-template.ts'
 
@@ -67,11 +68,13 @@ export function implementerTask(
   state: EpicDomainState,
   plan: string,
   feedback = '',
-  taskArtifact = ''
+  taskArtifact = '',
+  fileHints?: VerificationPlan['fileHints']
 ): string {
   const task = state.tasks?.[state.currentTaskIndex]
   const humanInstructions = extractReviewInstructions(taskArtifact)
   return renderPrompt('implementer', {
+    fileHints: fileHints ? JSON.stringify(fileHints) : 'None supplied.',
     epic: state.epic,
     approvedPlan: plan,
     currentTaskSection: currentTaskSection(task),

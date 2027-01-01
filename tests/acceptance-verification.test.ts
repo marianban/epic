@@ -1,3 +1,5 @@
+import { implementerTask } from '../pi/extensions/epic/prompts.ts'
+import { browserVerificationPrompt } from '../pi/extensions/epic/browser-verification-prompt.ts'
 import { prepareAcceptancePlan } from '../pi/extensions/epic/acceptance-planning.ts'
 import { reportableCommands } from '../pi/extensions/epic/probe-report.ts'
 import { draftPlan } from './plan-fixture.ts'
@@ -1352,6 +1354,13 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
       (await fetch(bridge.url, { method: 'POST', body: '{}' })).status,
       403
     )
+    const unknown = await fetch(new URL('/conclude', bridge.url), {
+      method: 'POST',
+      headers: { authorization: `Bearer ${bridge.token}` },
+      body: JSON.stringify({ obligationId: 'missing' }),
+    })
+    assert.equal(unknown.status, 400)
+    assert.match(await unknown.text(), /Unknown browser obligation missing.*counter/)
     for (let i = 0; i < 2; i++) {
       const response = await fetch(bridge.url, {
         method: 'POST',
@@ -3607,8 +3616,8 @@ async function projectChangeFixture(t: TestContext) {
   f.state.taskBaselineSha = (await git('rev-parse', 'HEAD')).stdout.trim()
   await fs.mkdir(path.join(f.root, 'public'))
   await fs.writeFile(path.join(f.root, 'public/favicon.svg'), '<svg/>')
+  f.plan.fileHints = { changed: ['candidate.txt'], unchanged: ['.gitignore'], new: ['missing.txt'] }
   f.plan.obligations = [
-    { id: 'ignore', criterionId: 'T1:AC1', expected: 'Keep ignore rules', method: 'project_changes', changeCheck: 'unchanged', paths: ['.gitignore'] },
     { id: 'scope', criterionId: 'T1:AC1', expected: 'Only relevant changes', method: 'project_changes', changeCheck: 'scope' },
   ]
   await f.store.write(f.record)
@@ -3626,26 +3635,55 @@ test('project changes exclude epic artifacts and accept a reviewed repair outsid
   await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
   const { report, cycles } = await f.store.read()
   assert.equal(report?.readiness, 'verified')
-  assert.deepEqual(cycles[0].evidence.map(e => e.outcome), ['pass', 'pass'])
-  const artifact = JSON.parse(await fs.readFile(cycles[0].evidence[1].artifacts[0], 'utf8'))
+  assert.deepEqual(cycles[0].plan?.fileHints, f.plan.fileHints)
+  assert.deepEqual(summarizeVerificationCycle(cycles[0]).fileHints, f.plan.fileHints)
+  const hints = JSON.stringify(f.plan.fileHints)
+  assert.ok(implementerTask(f.state, 'Plan', '', '', f.plan.fileHints).includes(hints))
+  assert.ok(browserVerificationPrompt(f.plan, []).includes(hints))
+  assert.deepEqual(cycles[0].evidence.map(e => e.outcome), ['pass'])
+  const artifact = JSON.parse(await fs.readFile(cycles[0].evidence[0].artifacts[0], 'utf8'))
   assert.deepEqual(artifact.snapshot.changes, [{ path: 'public/favicon.svg', kind: 'create' }])
   assert.match(artifact.actual, /Favicon fixes/)
 })
 
-test('explicit path failures survive missing scope assessments', async t => {
+test('deviations from every file hint remain advisory and never trigger repair', async t => {
   const f = await projectChangeFixture(t)
   await fs.appendFile(path.join(f.root, '.gitignore'), 'dist/\n')
-  f.plan.obligations.push(
-    { id: 'public', criterionId: 'T1:AC1', expected: 'Asset changed', method: 'project_changes', changeCheck: 'changed', paths: ['public'] },
-    { id: 'only', criterionId: 'T1:AC1', expected: 'Only public', method: 'project_changes', changeCheck: 'only', paths: ['public'] },
-  )
-  await f.store.write(f.record)
+  const review = f.dependencies.review
+  f.dependencies.review = async (...args) => {
+    const response = await review(...args)
+    response.result.acceptanceCriteria.push({ criterion: 'T1:AC1', status: 'met', evidence: 'Required generated output and favicon.' })
+    return response
+  }
   await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
   const { cycles, report } = await f.store.read()
+  assert.equal(report?.readiness, 'verified')
+  assert.deepEqual(cycles[0].evidence.map(e => e.obligationId), ['scope'])
+  assert.match(cycles[0].evidence[0].actual, /\.gitignore/)
+  assert.ok(!f.calls.includes('repair'))
+})
+
+test('saved restrictive file checks are incompatible and never converted to hints', async t => {
+  const f = await projectChangeFixture(t)
+  Object.assign(f.plan.obligations[0], { changeCheck: 'only', paths: ['src'] })
+  await f.store.write(f.record)
+  await assert.rejects(f.store.read(), /Incompatible project_changes check.*only/)
+})
+
+test('semantic review can reject unrelated changes even when the file hints predict them', async t => {
+  const f = await projectChangeFixture(t)
+  f.plan.fileHints = { new: ['public/favicon.svg'] }
+  await f.store.write(f.record)
+  const review = f.dependencies.review
+  f.dependencies.review = async (...args) => {
+    const response = await review(...args)
+    response.result.acceptanceCriteria.push({ criterion: 'T1:AC1', status: 'not_met', evidence: 'The new favicon is unrelated to the requested change.' })
+    return response
+  }
+  await runTaskVerification(f.state, new AbortController().signal, f.dependencies)
+  const { cycles, report } = await f.store.read()
+  assert.equal(cycles[0].evidence[0].outcome, 'fail')
   assert.equal(report?.readiness, 'issues_remaining')
-  assert.deepEqual(Object.fromEntries(cycles[0].evidence.map(e => [e.obligationId, e.outcome])), {
-    ignore: 'fail', scope: 'inconclusive', public: 'pass', only: 'fail',
-  })
 })
 
 test('missing scope assessment requires another review and cannot pass on Git evidence alone', async t => {

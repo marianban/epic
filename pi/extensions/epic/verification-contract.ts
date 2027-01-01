@@ -142,8 +142,7 @@ export const verificationObligationSchema = obj(
     criterionId: text,
     expected: text,
     method: verificationMethodSchema,
-    changeCheck: opt(oneOf(['changed', 'unchanged', 'only', 'scope'])),
-    paths: opt(arr(text, { minItems: 1 })),
+    changeCheck: opt(lit('scope')),
     execution: opt(executionSchema),
     specification: opt(obj({
       target: text,
@@ -167,11 +166,13 @@ export const verificationObligationSchema = obj(
   },
   { open: true }
 )
+const hintedPaths = opt(arr(text, { uniqueItems: true }))
 export const verificationPlanSchema = obj(
   {
     version: integer(1),
     criterionVersion: integer(1),
     criteria: arr(criterionSchema),
+    fileHints: opt(obj({ changed: hintedPaths, unchanged: hintedPaths, new: hintedPaths })),
     obligations: arr(verificationObligationSchema),
   },
   { open: true }

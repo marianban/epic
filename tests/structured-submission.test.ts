@@ -270,7 +270,7 @@ test('Pi accepts ready plans and requires revisions to address human instruction
     })
   )
 })
-test('Scout corrects malformed report fields and reversed excerpt ranges', async (t) => {
+test('Scout receives all range corrections together and resubmits valid excerpts', async (t) => {
   const report = {
     epicSummary: 'Metadata',
     relevantFiles: [],
@@ -291,13 +291,51 @@ test('Scout corrects malformed report fields and reversed excerpt ranges', async
     reason: 'Relevant',
     content: 'text',
   }
+  const config = {
+    ...excerpt,
+    path: 'config.json',
+    startLine: 4,
+    endLine: 5,
+    content: 'first\r\n\r\nthird\r\n',
+  }
+  const long = { ...excerpt, endLine: 142, content: 'x\n'.repeat(141) }
+  const corrected = {
+    ...report,
+    codeExcerpts: [
+      { ...excerpt, endLine: 2 },
+      { ...config, endLine: 6 },
+      { ...long, endLine: 141, content: 'x\n'.repeat(140) },
+    ],
+  }
   const result = await run(t, { kind: 'scout_report' }, [
     [{ ...report, risks: [42] }],
-    [{ ...report, codeExcerpts: [excerpt] }],
-    [report],
+    [
+      {
+        ...report,
+        codeExcerpts: [excerpt, config, long, { ...excerpt, endLine: 142 }],
+      },
+    ],
+    [corrected],
   ])
   assert.equal(result.errors.length, 2)
-  assert.deepEqual(result.output.submission?.value, report)
+  const [feedback] = JSON.parse(result.errors[1])
+  const { issues, remainingCorrections } = JSON.parse(feedback.text)
+  assert.equal(remainingCorrections, 1)
+  assert.deepEqual(
+    issues.map((issue: { path: string }) => issue.path),
+    ['codeExcerpts[0]', 'codeExcerpts[1]', 'codeExcerpts[2]', 'codeExcerpts[3]']
+  )
+  assert.match(issues[0].message, /2–1 is reversed.*Set endLine to 2/)
+  assert.match(
+    issues[1].message,
+    /config.json.*3 lines.*4–5 covers 2 lines.*Set endLine to 6/
+  )
+  assert.match(issues[2].message, /141 lines.*Split or shorten.*140 lines/)
+  assert.match(
+    issues[3].message,
+    /covers 141 lines.*Reduce the range.*140 lines/
+  )
+  assert.deepEqual(result.output.submission?.value, corrected)
 })
 test('review contracts enforce safe paths, nested verdicts and reconciliation before ID assignment', () => {
   const finding = {

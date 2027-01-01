@@ -112,6 +112,10 @@ export function assertBrowserCases(
   }
   if (pending.size)
     throw new Error('Missing case results: ' + [...pending].join(', '))
-  if (caseOutcome(results.map((item) => item.outcome)) !== conclusion.outcome)
-    throw new Error('Conclusion outcome disagrees with case results.')
+  const expected = caseOutcome(results.map(item => item.outcome))
+  if (expected !== conclusion.outcome)
+    throw new Error(
+      `Conclusion outcome ${conclusion.outcome} disagrees with case results. Expected ${expected} from ` +
+      results.map(item => `${item.caseId}=${item.outcome}`).join(', ') + '.'
+    )
 }

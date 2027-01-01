@@ -57,11 +57,12 @@ test('inspect_project_changes returns the task delta including commits, tracked 
 
 test('plan validation rejects generated change commands and ambiguous project change checks', () => {
   const criteria = [{ id: 'C', text: 'Keep ignore rules unchanged' }]
-  const validate = (check: object) =>
+  const validate = (check: object, fileHints?: object) =>
     validateSubmittedPlan(
       {
         version: 1,
         criterionVersion: 1,
+        ...(fileHints && { fileHints }),
         criteria,
         obligations: [
           {
@@ -77,9 +78,18 @@ test('plan validation rejects generated change commands and ambiguous project ch
       1,
       1
     )
-  const valid = { changeCheck: 'unchanged', paths: ['.gitignore'] }
+  const valid = { changeCheck: 'scope' }
   validate(valid)
-  validate({ changeCheck: 'scope' })
+  const hints = { changed: ['src/a.ts'], unchanged: ['.gitignore'], new: ['test/a.ts'] }
+  assert.deepEqual(validate(valid, hints).fileHints, hints)
+  validate(valid, { new: ['test/a.ts'] })
+  for (const invalid of [
+    { changed: ['../x'] }, { unchanged: ['.pi/epics/state.json'] },
+    { new: ['.env'] }, { new: ['src/*'] }, { changed: ['a', 'a'] },
+    { changed: ['a'], new: ['a'] }, { only: ['a'] },
+  ]) assert.throws(() => validate(valid, invalid), /fileHints/)
+  for (const changeCheck of ['changed', 'unchanged', 'only'])
+    assert.throws(() => validate({ changeCheck, paths: ['src/a.ts'] }), /changeCheck/)
   for (const command of [
     'git status --short',
     'git diff --name-only',
@@ -97,11 +107,8 @@ test('plan validation rejects generated change commands and ambiguous project ch
   assert.equal(listsGitChanges('git diff -- src/main.ts', false), false)
   for (const check of [
     {},
-    { changeCheck: 'only' },
-    { ...valid, paths: [] },
-    { ...valid, paths: ['../x'] },
-    { ...valid, paths: ['.pi/epics'] },
-    { ...valid, changeCheck: 'scope' },
+    { ...valid, paths: ['src/a.ts'] },
+    { ...valid, fileHints: hints },
     { ...valid, command: 'true', commandProtocol: 'verdict-v1' },
     { ...valid, steps: [{ action: 'inspect', expression: 'true' }] },
   ])

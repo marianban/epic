@@ -8,6 +8,7 @@ import type {
   AcceptanceEvidence,
   VerificationCycle,
   VerificationObligation,
+  VerificationPlan,
   VerificationOperation,
 } from './verification-types.ts'
 
@@ -15,6 +16,7 @@ export interface SourceRequest {
   identity: string
   attempt: number
   candidateRevision: number
+  fileHints?: VerificationPlan['fileHints']
   obligations: VerificationObligation[]
 }
 export type SourceReviewer = (
@@ -42,7 +44,7 @@ export async function collectSourceReview(
       operation.remainingMs()
       const raw = await review(
         state,
-        { identity, attempt, candidateRevision, obligations },
+        { identity, attempt, candidateRevision, obligations, fileHints: cycle.plan?.fileHints },
         operation
       )
       operation.signal.throwIfAborted()

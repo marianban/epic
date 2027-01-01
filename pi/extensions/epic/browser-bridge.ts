@@ -63,7 +63,10 @@ export async function openBrowserBridge(
       const obligation = plan.obligations.find(
         (o) => o.id === input.obligationId && o.method === 'agent_browser'
       )
-      if (!obligation) throw new Error('Unknown browser obligation.')
+      if (!obligation) {
+        const ids = plan.obligations.filter(o => o.method === 'agent_browser').map(o => o.id)
+        throw new Error(`Unknown browser obligation ${input.obligationId}. Use an obligationId from ${JSON.stringify(ids)}.`)
+      }
       scope.input.operation.remainingMs()
       if (request.url === '/conclude') {
         if (

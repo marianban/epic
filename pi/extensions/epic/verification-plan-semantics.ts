@@ -1,6 +1,5 @@
 import { executionIssues } from './verification-execution.ts'
 import { safeSourcePath } from './source-path.ts'
-import { isRepositoryRelativePath } from './review-paths.ts'
 import { compilePlaywrightCode } from './browser-playwright.ts'
 import type {
   ApprovedCriterion,
@@ -14,7 +13,7 @@ const fields: Record<VerificationMethod, string[]> = {
   agent_browser: ['steps', 'viewportBounds', 'specification'],
   source_review: ['question', 'pathHints'],
   human_only: ['reason'],
-  project_changes: ['changeCheck', 'paths'],
+  project_changes: ['changeCheck'],
 }
 
 type FieldUsable = (path: string) => boolean
@@ -106,6 +105,21 @@ export function planSemanticIssues(
       'unexpected_version',
       `expected scenario version ${scenarioVersion}; received ${value.version}`
     )
+  if (isPlanObject(value.fileHints)) {
+    const seen = new Set<string>()
+    for (const kind of ['changed', 'unchanged', 'new']) {
+      const paths = value.fileHints[kind]
+      if (!Array.isArray(paths)) continue
+      paths.forEach((path, index) => {
+        const field = `fileHints.${kind}[${index}]`
+        if (!safeSourcePath(path))
+          add(field, 'invalid_path', 'Use a safe repository-relative file path.')
+        else if (seen.has(path))
+          add(field, 'conflicting_hint', 'List a file in only one hint category.')
+        else seen.add(path)
+      })
+    }
+  }
   if (!Array.isArray(value.obligations)) return issues
   const ids = new Set<string>()
   const covered = new Set<string>()
@@ -225,41 +239,13 @@ export function planSemanticIssues(
             )
         })
     }
-    if (obligation.method === 'project_changes') {
-      if (obligation.changeCheck === undefined)
-        add(
-          prefix + '.changeCheck',
-          'missing_check',
-          'Choose changed, unchanged, only or scope.'
-        )
-      if (obligation.changeCheck === 'scope') {
-        if (obligation.paths !== undefined)
-          add(
-            prefix + '.paths',
-            'unexpected_field',
-            'Scope uses the full task diff, omit paths.'
-          )
-      } else if (obligation.paths === undefined)
-        add(
-          prefix + '.paths',
-          'missing_paths',
-          'Provide exact repository-relative paths.'
-        )
-      else if (Array.isArray(obligation.paths))
-        obligation.paths.forEach((file, i) => {
-          if (
-            !isRepositoryRelativePath(file) ||
-            file === '.pi' ||
-            file.startsWith('.pi/') ||
-            /[*?]/.test(file)
-          )
-            add(
-              prefix + '.paths[' + i + ']',
-              'invalid_path',
-              'Expected a literal application path outside .pi/.'
-            )
-        })
-    }
+    if (obligation.method === 'project_changes' && obligation.changeCheck !== 'scope')
+      add(
+        prefix + '.changeCheck',
+        'unsupported_change_check',
+        'Incompatible project_changes check ' + JSON.stringify(obligation.changeCheck) +
+          '. Use scope for semantic review. File predictions belong in plan-level fileHints.'
+      )
     if (
       obligation.method === 'automated' &&
       obligation.steps !== undefined &&

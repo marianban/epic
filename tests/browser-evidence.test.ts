@@ -208,7 +208,7 @@ test('foreign/stale IDs and motion from separate executions cannot establish acc
         probes: [other],
         conclusion: f.conclusion,
       }),
-      /foreign|stale/
+      /foreign or stale.*No current evidence.*browser_verify/
     )
   }
   const second = {
@@ -448,7 +448,7 @@ test('likely failures require cited contradictions, uncertainty and a confirmati
   await assert.rejects(f.conclude({ ...conclusion, evidenceIds: [] }), /recorded evidence/)
   await assert.rejects(f.conclude({ ...conclusion, basis: 'observations', evidenceIds: ['probe'] }), /measured observations/)
   await assert.rejects(f.conclude({ ...conclusion, gap: 'inconclusive' }), /Only inconclusive/)
-  await assert.rejects(f.conclude({ ...conclusion, outcome: 'pass' }), /Only likely-fail/)
+  await assert.rejects(f.conclude({ ...conclusion, outcome: 'pass' }), /Only likely-fail.*Remove suspectedFailure for outcome pass/)
   const result = await f.conclude(conclusion)
   const plan = { version: 1, criterionVersion: 1, criteria: [{ id: 'AC1', text: f.options.obligation.expected }], obligations: [f.options.obligation] }
   assert.equal(result.outcome, 'likely-fail')
@@ -568,7 +568,7 @@ test('structured cases bind named observations to fresh immutable probe records'
   }
   await assert.rejects(
     f.conclude({ ...c, caseResults: [blocked, mobile] }),
-    /disagrees/
+    /disagrees.*Expected inconclusive.*desktop=inconclusive, mobile=pass/
   )
   assert.equal(
     (

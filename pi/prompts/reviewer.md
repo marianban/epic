@@ -18,7 +18,7 @@ Current task delta paths:
 Implementation diff:
 {{implementationDiff}}
 
-For each criterion in scopeChecks, assess the relevance of the full task diff including necessary repairs. Submit exactly one acceptanceCriteria entry per scope criterion using its exact criterionId as criterion. Give concrete evidence. Assess relevance separately from explicit path restrictions, which the extension checks independently.
+For each criterion in scopeChecks, assess the relevance of the full task diff including necessary repairs. Submit exactly one acceptanceCriteria entry per scope criterion using its exact criterionId as criterion. Give concrete evidence. Check explicit user restrictions against the actual changes. Use fileHints as non-exhaustive guidance. Never fail a check or request a repair solely because a file prediction differs from the diff.
 
 For each browser case compare the original approvedObligations expected text with the actual probe steps and raw observations. Check inputs, readiness, stabilization, target identity, values, units, coordinate frame and evidence IDs. Recompute the pass rule. A shifted parent can hide a viewport offset and a high-DPI backing width can differ from rendered CSS width. Treat missing measurements as inconclusive. Apply transient overflow rules only when approved.
 

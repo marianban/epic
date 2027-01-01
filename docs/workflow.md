@@ -137,7 +137,7 @@ flowchart TD
     Implement --> Verify[["3. Verify and repair"]]
 ```
 
-An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Use one obligation for each independently decidable assertion. Keep deterministic checks such as `project_changes`, known automated steps and `viewportBounds` for containment. When layout measurements depend on a future DOM, use `agent_browser` and omit `steps`. Write the pass rule in `expected`. Use `specification` for the target, setup, named cases and inputs, procedure, and evidence keys required for every case. The approved plan and checkpoint retain these fields. Existing prose plans use their approved text.
+An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Use one obligation for each independently decidable assertion. Keep known automated steps and deterministic checks such as `viewportBounds` for containment. When layout measurements depend on a future DOM, use `agent_browser` and omit `steps`. Write the pass rule in `expected`. Use `specification` for the target, setup, named cases and inputs, procedure, and evidence keys required for every case. The approved plan and checkpoint retain these fields. Existing prose plans use their approved text.
 
 For example, if the task requires centering within two CSS pixels after two stable frames, measure the rendered canvas center relative to the actual viewport. Cite both bounds samples, viewport size and computed offset for each requested resize. Centering alone implies no transient overflow restriction.
 
@@ -242,18 +242,23 @@ The extension checkpoints passed check suites, smoke, scripted checks, browser o
 
 Agents use the read-only `inspect_project_changes` tool with no arguments to list application changes. It returns the Git HEAD and individual create, modify and delete entries, including staged, unstaged and untracked files. During a task it compares against the task baseline, including changes already committed since that baseline. Before a task it reports the working tree against HEAD. Both views exclude `.pi/`. Agents can still read patches and run `git diff --check`.
 
-For change-set criteria the Verification Planner uses `method: "project_changes"`. The extension reads Git directly and saves the observed changes with the evidence. It rejects common Git listing commands in acceptance plans, including literal subprocess argument lists. Use a separate obligation for each assertion.
+The Verification Planner may include `fileHints` at the top level of the verification plan. Each category is optional. List each safe repository-relative file path once.
 
-| `changeCheck` | Rule |
-| --- | --- |
-| `changed` | Each listed path has a change. |
-| `unchanged` | No listed path has a change. |
-| `only` | Every change is within the listed paths. Use this only for an explicit restriction in the criterion. |
-| `scope` | The Reviewer assesses whether the changes belong to the task, including necessary repairs. Omit `paths`. |
+```json
+{
+  "fileHints": {
+    "changed": ["src/counter.js"],
+    "unchanged": ["src/layout.js"],
+    "new": ["tests/counter.test.js"]
+  }
+}
+```
 
-For the first three checks, supply a nonempty `paths` array of literal repository-relative files or directories. For example, use `{"method":"project_changes","changeCheck":"unchanged","paths":[".gitignore"]}` alongside the obligation ID, criterion ID and expectation. Directory checks include descendants. The advisory `files.expectedChanges` list never establishes a restriction.
+The Implementer uses these predictions to find relevant files. The Verifier and Reviewer follow the actual implementation beyond the hints. Differences from `fileHints` or `files.expectedChanges` never affect acceptance or trigger repairs by themselves.
 
-A targeted recheck of `scope` also runs semantic review. The Reviewer records one assessment keyed by the exact criterion ID. Missing, ambiguous or pending assessments leave the scope inconclusive. Explicit path checks remain independent of that judgment.
+For an approved change-set criterion, use `method: "project_changes"` with `changeCheck: "scope"` and omit `paths`. The extension saves the observed Git changes with the evidence and rejects Git listing commands in acceptance plans. The Reviewer examines the full diff, including repairs, for relevance and explicit user restrictions. A targeted scope check also runs semantic review. Missing, ambiguous or pending assessments for the exact criterion ID leave the result inconclusive.
+
+Saved verification plans with `changed`, `unchanged` or `only` path checks are incompatible. The extension rejects those checks without converting them into hints.
 
 ### Source review
 

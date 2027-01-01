@@ -10,6 +10,9 @@ Approved plan:
 
 {{taskArtifactSection}}
 
+The verification planner anticipates these file changes. Use them as optional guidance. Change any necessary application files, including those predicted to remain unchanged. Follow explicit user restrictions.
+{{fileHints}}
+
 {{humanImplementationInstructionsSection}}
 
 {{repairSection}}

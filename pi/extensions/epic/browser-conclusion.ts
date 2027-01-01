@@ -71,9 +71,13 @@ export async function concludeBrowserProbe(input: {
       ...p.images.map((i) => i.id),
     ])
   )
-  if (c.evidenceIds.some((id) => !available.has(id)))
+  const invalid = c.evidenceIds.filter(id => !available.has(id))
+  if (invalid.length)
     throw new Error(
-      'Evidence reference is unknown, foreign, or stale; cite this obligation and invocation only.'
+      `Invalid evidence reference (unknown, foreign or stale) in evidenceIds for ${c.obligationId}: ${invalid.join(', ')}. ` +
+      (available.size
+        ? `Cite only evidence from this invocation: ${[...available].join(', ')}.`
+        : 'No current evidence. Run browser_verify for this obligation before citing evidence.')
     )
   const cited = current.filter(
     (p) =>

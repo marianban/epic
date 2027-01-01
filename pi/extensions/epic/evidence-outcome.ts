@@ -6,7 +6,7 @@ export function assertSuspectedFailure(
 ): void {
   if (outcome !== 'likely-fail') {
     if (value !== undefined)
-      throw new Error('Only likely-fail evidence may include suspectedFailure.')
+      throw new Error(`Only likely-fail evidence may include suspectedFailure. Remove suspectedFailure for outcome ${outcome}.`)
     return
   }
   if (

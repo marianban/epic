@@ -9,44 +9,6 @@ import type {
 
 type Verdict = Pick<AcceptanceEvidence, 'outcome' | 'actual' | 'gap'>
 
-function pathVerdict(
-  obligation: VerificationObligation,
-  changed: string[]
-): Verdict {
-  const { paths, changeCheck } = obligation
-  if (!paths?.length)
-    throw new Error('Project change check requires explicit paths.')
-  const matches = (file: string, entry: string) =>
-    file === entry || file.startsWith(entry + '/')
-  const touched = (entry: string) =>
-    changed.some((file) => matches(file, entry))
-  let violations: string[]
-  switch (changeCheck) {
-    case 'changed':
-      violations = paths.filter((entry) => !touched(entry))
-      break
-    case 'unchanged':
-      violations = paths.filter(touched)
-      break
-    case 'only':
-      violations = changed.filter(
-        (file) => !paths.some((entry) => matches(file, entry))
-      )
-      break
-    default:
-      throw new Error('Unknown project change check.')
-  }
-  return {
-    outcome: violations.length ? 'fail' : 'pass',
-    actual:
-      changeCheck +
-      ' ' +
-      JSON.stringify(paths) +
-      ', violations ' +
-      JSON.stringify(violations),
-  }
-}
-
 function scopeVerdict(
   obligation: VerificationObligation,
   review: ReviewResult | undefined
@@ -84,13 +46,9 @@ export async function verifyProjectChanges(
   attempt: number,
   review: ReviewResult | undefined
 ): Promise<AcceptanceEvidence> {
-  const verdict =
-    obligation.changeCheck === 'scope'
-      ? scopeVerdict(obligation, review)
-      : pathVerdict(
-          obligation,
-          snapshot.changes.map((c) => c.path)
-        )
+  if (obligation.changeCheck !== 'scope')
+    throw new Error('Project change verification requires semantic scope review.')
+  const verdict = scopeVerdict(obligation, review)
   const result: AcceptanceEvidence = {
     obligationId: obligation.id,
     criterionId: obligation.criterionId,
@@ -106,7 +64,7 @@ export async function verifyProjectChanges(
     artifacts: [],
   }
   // The pending observation is replaced by the assessment after semantic review.
-  if (obligation.changeCheck === 'scope' && !review) return result
+  if (!review) return result
   const artifact = await persistImmutableJsonArtifact(
     state,
     'artifacts/' + randomUUID() + '-project-changes.json',
@@ -114,7 +72,6 @@ export async function verifyProjectChanges(
       ...result,
       snapshot,
       changeCheck: obligation.changeCheck,
-      paths: obligation.paths,
     }
   )
   result.artifacts.push(artifact)

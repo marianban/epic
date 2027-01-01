@@ -1014,7 +1014,7 @@ export function createEpicServices(
         const run = await runRole(
           state,
           'implementer',
-          implementerTask(state, plan, feedback, artifact),
+          implementerTask(state, plan, feedback, artifact, verificationRecord.plan?.fileHints),
           feedback ? 'bounded repair' : 'implementation',
           task.id,
           { operation }

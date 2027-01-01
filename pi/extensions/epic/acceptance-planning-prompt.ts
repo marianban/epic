@@ -32,6 +32,11 @@ export function scenarioPlanningPrompt(
   const example: VerificationPlan = {
     version: 1,
     criterionVersion: 1,
+    fileHints: {
+      changed: ['src/counter.js'],
+      unchanged: ['src/layout.js'],
+      new: ['tests/counter.test.js'],
+    },
     criteria: [
       { id: 'example:AC1', text: 'The counter increments when clicked.' },
     ],
@@ -49,14 +54,6 @@ export function scenarioPlanningPrompt(
     ],
   }
   const methods = [
-    {
-      id: 'example:AC1:O5',
-      criterionId: 'example:AC1',
-      expected: '.gitignore is unchanged.',
-      method: 'project_changes',
-      changeCheck: 'unchanged',
-      paths: ['.gitignore'],
-    },
     {
       id: 'example:AC1:O6',
       criterionId: 'example:AC1',

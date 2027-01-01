@@ -34,25 +34,34 @@ export function validateReconciliation(
   const active = registry.filter((f) => f.status === 'open')
   if (JSON.stringify(active) !== JSON.stringify(context.findings))
     throw new Error('Stale finding review context.')
-  const feedback = new Map(result.findings.map((f) => [f.id, f]))
-  if (feedback.size !== result.findings.length)
-    throw new Error('Repeated finding ID.')
+  const feedback = new Map<string, ReviewResult['findings'][number]>()
+  for (const finding of result.findings) {
+    if (feedback.has(finding.id))
+      throw new Error(`Repeated finding ID ${finding.id}. Use each ID once in findings.`)
+    feedback.set(finding.id, finding)
+  }
   const dispositions = new Map(result.reconciliation.map((d) => [d?.id, d]))
-  if (
-    dispositions.size !== result.reconciliation.length ||
-    dispositions.size !== open.size
-  )
-    throw new Error(
-      'Reconciliation requires exactly one disposition for every open finding.'
-    )
+  const missing = [...open.keys()].filter(id => !dispositions.has(id))
+  const extra = [...dispositions.keys()].filter(id => !open.has(id))
+  if (missing.length || extra.length) {
+    const details = extra.map(id => {
+      const status = registry.find(f => f.id === id)?.status
+      return id + (status ? ' (already ' + status + ')' : localId(id) ? ' (new finding)' : ' (unknown)')
+    })
+    throw new Error([
+      `Expected ${open.size} dispositions in reconciliation, received ${dispositions.size}.`,
+      missing.length && 'Add exactly one disposition for each missing open ID: ' + missing.join(', ') + '.',
+      extra.length && 'Remove from reconciliation: ' + details.join(', ') + '.',
+      !open.size && 'Submit "reconciliation": [].',
+    ].filter(Boolean).join(' '))
+  }
   for (const [id, d] of dispositions) {
-    if (!open.has(id)) throw new Error('Unknown finding disposition.')
     if ((d.disposition === 'open') !== feedback.has(id))
-      throw new Error(
-        'Only open dispositions may supply existing finding feedback.'
-      )
+      throw new Error(d.disposition === 'open'
+        ? `Add updated feedback for open ID ${id} to findings.`
+        : `Remove ${id} from findings because its disposition is ${d.disposition}.`)
     if ((id === context.targetId || context.additionalTargets?.includes(id)) && d.disposition === 'not_assessed')
-      throw new Error('Focused review must assess its semantic target.')
+      throw new Error(`Focused target ${id} requires assessment. Choose open, resolved or superseded instead of not_assessed.`)
   }
   if (context.targetId && !open.has(context.targetId))
     throw new Error('Unknown semantic repair target.')
@@ -68,11 +77,20 @@ export function validateReconciliation(
     } else if (finding.reopenEvidence !== undefined)
       throw new Error('Only resolved findings can be reopened.')
   }
-  for (const group of result.repairGroups ?? []) {
-    if (!Array.isArray(group.ids) || group.ids.length < 2 ||
-        !nonEmpty(group.rationale) || !nonEmpty(group.constraints) ||
-        group.ids.some(id => !eligible.delete(id)))
-      throw new Error('Repair groups require distinct current actionable IDs, rationale and constraints.')
+  const used = new Set<string>()
+  for (const [index, group] of (result.repairGroups ?? []).entries()) {
+    const path = `repairGroups[${index}]`
+    if (!Array.isArray(group.ids) || group.ids.length < 2)
+      throw new Error(`${path}.ids requires at least two distinct current actionable IDs. Omit single-item groups.`)
+    for (const field of ['rationale', 'constraints'] as const)
+      if (!nonEmpty(group[field])) throw new Error(`Provide non-empty ${path}.${field}.`)
+    for (const id of group.ids) {
+      if (used.has(id)) throw new Error(`${path}.ids repeats ${id}. Use each ID once across all repair groups.`)
+      if (!eligible.has(id))
+        throw new Error(`${path}.ids contains invalid ID ${id}. Choose distinct current actionable IDs from ${JSON.stringify([...eligible])} or omit the group.`)
+      eligible.delete(id)
+      used.add(id)
+    }
   }
   for (const id of feedback.keys()) {
     if (

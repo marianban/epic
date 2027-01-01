@@ -57,18 +57,25 @@ export function validateReviewResult(value: unknown): ReviewResult {
   }
 
   const reconciledIds = new Set<string>()
-  for (const value of result.reconciliation) {
-    const disposition = record(value)
-    if (!disposition || typeof disposition.id !== 'string' || !disposition.id.trim() ||
-        reconciledIds.has(disposition.id) ||
-        !['open', 'resolved', 'superseded', 'not_assessed'].includes(String(disposition.disposition)) ||
-        typeof disposition.reason !== 'string' || !disposition.reason.trim() ||
-        (disposition.disposition === 'resolved' && (typeof disposition.evidence !== 'string' || !disposition.evidence.trim())) ||
-        (disposition.disposition === 'superseded'
-          ? typeof disposition.canonicalId !== 'string' || !disposition.canonicalId.trim()
-          : disposition.canonicalId !== undefined))
-      throw new Error('Reviewer returned invalid finding reconciliation.')
-    reconciledIds.add(disposition.id)
+  for (const [index, value] of result.reconciliation.entries()) {
+    const entry = record(value)
+    if (!entry || typeof entry.id !== 'string' || !entry.id.trim())
+      throw new Error(`Provide a non-empty reconciliation[${index}].id from the open findings.`)
+    const { id, disposition, reason, evidence, canonicalId } = entry
+    if (reconciledIds.has(id))
+      throw new Error(`Duplicate reconciliation ID ${id}. Keep exactly one disposition for this ID.`)
+    if (!['open', 'resolved', 'superseded', 'not_assessed'].includes(String(disposition)))
+      throw new Error(`Set disposition for ${id} to open, resolved, superseded or not_assessed.`)
+    if (typeof reason !== 'string' || !reason.trim())
+      throw new Error(`Provide a non-empty reason for disposition of ${id}.`)
+    if (disposition === 'resolved' && (typeof evidence !== 'string' || !evidence.trim()))
+      throw new Error(`Provide evidence of resolution for ${id} in reconciliation[${index}].evidence.`)
+    if (disposition === 'superseded') {
+      if (typeof canonicalId !== 'string' || !canonicalId.trim())
+        throw new Error(`Provide canonicalId for superseded finding ${id}.`)
+    } else if (canonicalId !== undefined)
+      throw new Error(`Remove canonicalId from ${id}. Only superseded findings require it.`)
+    reconciledIds.add(id)
   }
 
   for (const value of result.findings) {
