@@ -1,3 +1,4 @@
+import { ownBrowserContext } from './browser-action.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -20,8 +21,13 @@ export async function readProbeVideo(input: {
 }): Promise<{ metadata: VideoMetadata; frames: string[] }> {
   input.operation.remainingMs()
   const context = await input.browser.newContext()
+  let closeContext = () => context.close()
   try {
+    // Closing a context during newPage can leave Playwright waiting for
+    // a page event that never arrives. Check for disconnects after setup.
     const page = await context.newPage()
+    closeContext = ownBrowserContext(context, input.operation.signal)
+    input.operation.signal.throwIfAborted()
     await page.route(decoderUrl, (route) =>
       route.fulfill({
         contentType: 'text/html',
@@ -122,7 +128,7 @@ export async function readProbeVideo(input: {
       }
     )
   } finally {
-    await context.close()
+    await closeContext()
   }
 }
 

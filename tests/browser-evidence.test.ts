@@ -1,3 +1,4 @@
+import { collectMeasurements, validateMeasurement } from '../pi/extensions/epic/browser-measurements.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import * as fs from 'node:fs/promises'
@@ -323,7 +324,7 @@ test('runtime errors survive corrected probes while probe failures can be correc
 })
 
 test('capture counts, intervals and held-key/wait steps are validated', () => {
-  const limits = { maxFrames: 12, maxCaptureDurationMs: 10_000 }
+  const limits = { actionTimeoutMs: 15_000, maxFrames: 12, maxCaptureDurationMs: 10_000 }
   for (const step of [
     { action: 'capture', count: 0, intervalMs: 0 },
     { action: 'capture', count: 2, intervalMs: 0 },
@@ -406,8 +407,14 @@ test('all browser tools are sequential and reject unknown/text-only models befor
     } as ExtensionAPI)
     assert.deepEqual(
       tools.map((t) => t.name),
-      ['browser_verify', 'browser_video_frames', 'browser_conclude']
+      ['browser_verify', 'browser_video_frames', 'browser_conclude', 'browser_conclude_explicit']
     )
+    const automatic = tools[2], explicit = tools[3]
+    assert.doesNotMatch(JSON.stringify(automatic.parameters), /evidenceId|observations":|probeId|"evidence"/)
+    assert.match(JSON.stringify(explicit.parameters), /evidenceIds/)
+    const ctx = { model: { input: ['image'] } } as never
+    await assert.rejects(automatic.execute('call', { evidenceIds: [] } as never, undefined, undefined, ctx), /browser_conclude_explicit/)
+    await assert.rejects(explicit.execute('call', {} as never, undefined, undefined, ctx), /Explicit citations require/)
     for (const tool of tools) {
       assert.equal(tool.executionMode, 'sequential')
       for (const model of [undefined, { input: ['text'] }])
@@ -487,6 +494,17 @@ test('viewport pass preserves transient overflow and enforces the approved obser
   await assert.rejects(f.conclude(f.conclusion), /immediate and settled/)
   f.options.obligation.viewportBounds = { ...bounds, temporaryOverflow: 'forbidden' }
   await assert.rejects(f.conclude(f.conclusion), /exceeds the approved tolerance/)
+  const measurement = { target: 'canvas', targetIdentity: '#board', keys: ['overflowPx'] }
+  for (const step of f.probe.steps) if (step.action === 'observe') step.measurement = measurement
+  const automatic = () => concludeBrowserProbe({
+    ...f.options, conclusion: { ...f.conclusion, observations: undefined, evidenceIds: undefined },
+  })
+  await assert.rejects(automatic(), /exceeds the approved tolerance/)
+  f.options.obligation.viewportBounds = bounds
+  await assert.rejects(automatic(), /immediate and settled/)
+  bounds.observationMs = 20
+  const measured = await automatic()
+  assert.deepEqual(measured.conclusion?.observations.map(o => o.value), ['50', '0'])
 })
 
 test('structured cases bind named observations to fresh immutable probe records', async (t) => {
@@ -700,4 +718,65 @@ test('structured image observations bind the cited pixels at acceptance', async 
     (await validate()).problems.join(' '),
     /differ from the measurements/
   )
+})
+
+test('named samples preserve actual values, case bindings, temporal comparisons and artifact validation', async t => {
+  const f = await fixture(t)
+  const { obligation } = f.options
+  obligation.specification = {
+    target: 'Paddle', setup: 'Ready', cases: [{ id: 'desktop', input: 'Right' }],
+    procedure: ['Track position'], evidence: ['x', 'visible'],
+  }
+  const measurement = { caseId: 'desktop', target: 'paddle', targetIdentity: '#paddle', keys: ['x', 'visible'] }
+  f.probe.steps = [0, 1].map(() => ({ action: 'observe', expression: 'readPosition()', measurement }))
+  f.probe.observations.forEach(o => { o.value = { x: o.value, visible: true } })
+  f.probe.artifact = path.join(f.root, 'movement-probe.json')
+  await fs.writeFile(f.probe.artifact, JSON.stringify(f.probe))
+  const judgment = { ...f.conclusion, observations: undefined, evidenceIds: undefined }
+  const submit = () => concludeBrowserProbe({ ...f.options, conclusion: judgment })
+  const result = await submit()
+  assert.deepEqual(result.conclusion?.evidenceIds, ['before', 'after'])
+  assert.deepEqual(result.conclusion?.observations.map(o => o.value), ['40', 'true', '80', 'true'])
+  assert.deepEqual(result.conclusion?.caseResults?.[0].evidence[3],
+    { key: 'visible', probeId: 'probe', evidenceId: 'after', property: 'visible' })
+  const plan = { version: 1, criterionVersion: 1, criteria: [{ id: 'AC1', text: obligation.expected }], obligations: [obligation] }
+  assert.deepEqual((await validateAcceptanceEvidence([result], plan, 'cycle', 1, f.root)).problems, [])
+  f.probe.runtimeErrors.push('uncaught error')
+  await assert.rejects(submit(), /runtime errors/)
+  f.probe.runtimeErrors = []
+  f.probe.observations[0].value = { x: 0 }
+  await assert.rejects(submit(), /must return visible/)
+  f.probe.observations[0].value = { x: 0, visible: false }
+  f.options.probes.push({ ...f.probe, id: 'other', invocationId: 'old' })
+  assert.equal((await submit()).conclusion?.observations[1].value, 'false')
+  f.options.probes[1].invocationId = 'invocation'
+  await assert.rejects(submit(), /ambiguous evidence/)
+})
+
+test('measurement coverage is per case and never infers a mixed outcome', async t => {
+  const f = await fixture(t)
+  const { obligation } = f.options
+  obligation.specification = {
+    target: 'Paddle', setup: 'Ready', cases: [{ id: 'desktop', input: 'Right' }, { id: 'mobile', input: 'Touch' }],
+    procedure: ['Track position'], evidence: ['x'],
+  }
+  const measurement = { caseId: 'desktop', target: 'paddle', targetIdentity: '#paddle', keys: ['x'] }
+  const step = { action: 'observe' as const, expression: 'window.x', measurement }
+  validateBrowserStep(step, 'step')
+  validateMeasurement(step, obligation)
+  assert.throws(() => validateMeasurement({ ...step, measurement: { ...measurement, caseId: 'wrong' } }, obligation), /caseId/)
+  assert.throws(() => validateMeasurement({ ...step, measurement: { ...measurement, keys: ['y'] } }, obligation), /keys/)
+  assert.throws(() => validateBrowserStep({ ...step, measurement: { ...measurement, keys: [] } }, 'step'))
+  f.probe.steps = [step, step]
+  const { coverage } = collectMeasurements(obligation, [f.probe])
+  assert.equal(coverage.complete, false)
+  assert.deepEqual(coverage.cases.map(item => item.missing), [[], ['x']])
+  const judgment = { ...f.conclusion, observations: undefined, evidenceIds: undefined }
+  await assert.rejects(concludeBrowserProbe({ ...f.options, conclusion: judgment }), /mobile lacks required evidence/)
+  const mixed = { ...judgment, outcome: 'inconclusive' as const, gap: 'not_attempted' as const }
+  await assert.rejects(concludeBrowserProbe({ ...f.options, conclusion: mixed }), /caseResults/)
+  const result = await concludeBrowserProbe({ ...f.options, conclusion: { ...mixed, caseResults: [
+    { caseId: 'desktop', outcome: 'pass' }, { caseId: 'mobile', outcome: 'inconclusive', gap: 'No touch input' },
+  ] } })
+  assert.deepEqual(result.conclusion?.caseResults?.map(c => c.evidence.length), [2, 0])
 })

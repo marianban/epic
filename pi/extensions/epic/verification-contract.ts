@@ -15,6 +15,12 @@ import {
 const text = str({ pattern: '\\S' })
 const integer = (minimum: number) =>
   int({ minimum, maximum: Number.MAX_SAFE_INTEGER })
+const measurement = opt(obj({
+  caseId: opt(text),
+  target: text,
+  targetIdentity: text,
+  keys: arr(text, { minItems: 1, uniqueItems: true }),
+}))
 const button = oneOf(['left', 'middle', 'right'])
 const coordinate = num({
   minimum: -Number.MAX_VALUE,
@@ -73,7 +79,7 @@ export const browserActionContracts = {
     example: { action: 'resize', width: 900, height: 900 },
   },
   playwright: {
-    schema: action('playwright', { code: text }),
+    schema: action('playwright', { code: text, measurement }),
     example: {
       action: 'playwright',
       code: 'const selector = "body"; await page.locator(selector).waitFor({ timeout: timeoutMs }); return await page.evaluate(s => ({ width: document.querySelector(s).clientWidth }), selector);',
@@ -87,7 +93,7 @@ export const browserActionContracts = {
     },
   },
   observe: {
-    schema: action('observe', { expression: text }),
+    schema: action('observe', { expression: text, measurement }),
     example: {
       action: 'observe',
       expression: 'getComputedStyle(document.body).margin',

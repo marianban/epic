@@ -151,7 +151,7 @@ async function fixture(t: TestContext, repairs = 3, clock = realClock) {
     timer,
     executablePath: undefined,
     maxOutputBytes: 5000,
-    browserProbeLimits: { maxFrames: 12, maxCaptureDurationMs: 10_000 },
+    browserProbeLimits: { actionTimeoutMs: 15_000, maxFrames: 12, maxCaptureDurationMs: 10_000 },
     checks: async (current, suite, operation) => {
       assert.ok(operation.remainingMs() > 0)
       calls.push(suite)
@@ -1398,56 +1398,90 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
       )
       assert.deepEqual(validated.problems, [])
     }
+    const named = await fetch(bridge.url, {
+      method: 'POST', headers: { authorization: `Bearer ${bridge.token}` },
+      body: JSON.stringify({ obligationId: 'counter', steps: [
+        { action: 'observe', expression: '({width: innerWidth})',
+          measurement: { target: 'viewport', targetIdentity: 'window', keys: ['width'] } },
+      ] }),
+    })
+    const body = await named.json() as BrowserProbeResponse
+    assert.equal(body.coverage?.complete, true, JSON.stringify(body))
+    const automatic = await fetch(new URL('/conclude', bridge.url), {
+      method: 'POST', headers: { authorization: `Bearer ${bridge.token}` },
+      body: JSON.stringify({ obligationId: 'counter', conclusion: {
+        obligationId: 'counter', outcome: 'inconclusive', gap: 'not_attempted',
+        explanation: 'Only measured initial viewport.', limitations: ['No interaction'],
+        selfCheck: conclusions[0].conclusion?.selfCheck,
+      } }),
+    })
+    const recorded = await automatic.json() as AcceptanceEvidence
+    assert.equal(automatic.status, 200, JSON.stringify(recorded))
+    assert.deepEqual(recorded.conclusion?.evidenceIds, [body.probe.observations[0].id])
+    assert.equal(recorded.conclusion?.observations[0].value, '1280')
   } finally {
     await bridge.close()
     await browser.close()
   }
   await assert.rejects(fetch(bridge.url), /fetch failed/)
   const updated = await f.store.read()
-  updated.plan = { ...plan, version: 2 }
+  const width = { ...plan.obligations[0], id: 'width', expected: 'Viewport width is 1280' }
+  updated.plan = { ...plan, version: 2, obligations: [width, ...plan.obligations] }
   await f.store.write(updated)
-  let explorations = 0
-  f.dependencies.explore = async (_state, _plan, operation, errors) => {
-    explorations++
-    if (explorations === 1) return // Incomplete verifier output consumes the shared retry.
-    assert.ok(errors.some((e) => e.includes('missing valid evidence')))
+  const explorations: string[][] = []
+  const invocationIds: string[] = []
+  f.dependencies.explore = async (_state, selected, operation, errors) => {
+    explorations.push(selected.obligations.map(o => o.id))
     assert.ok(operation.bridge)
-    const toolBridge = operation.bridge
+    const { invocationId, url, token } = operation.bridge
+    invocationIds.push(invocationId)
+    const headers = { authorization: `Bearer ${token}` }
+    const measureWidth = () => fetch(url, { method: 'POST', headers, body: JSON.stringify({
+      obligationId: width.id, steps: [{ action: 'observe', expression: 'innerWidth',
+        measurement: { target: 'viewport', targetIdentity: 'window', keys: ['width'] } }],
+    }) })
+    if (explorations.length === 1) {
+      assert.equal((await measureWidth()).status, 200)
+      const submitted = await fetch(new URL('/conclude', url), {
+        method: 'POST', headers, body: JSON.stringify({ obligationId: width.id, conclusion: {
+          obligationId: width.id, outcome: 'pass', explanation: 'The viewport is 1280 CSS pixels wide.',
+          limitations: [], selfCheck: { alternativeExplanation: 'Physical pixels differ.',
+            counterEvidence: 'Measured innerWidth.', wouldPassIfBroken: false, reasoning: 'Direct CSS viewport reading.' },
+        } }),
+      })
+      assert.equal(submitted.status, 200, await submitted.text())
+      return
+    }
+    assert.deepEqual(errors, ['counter: missing valid evidence.'])
+    assert.equal((await measureWidth()).status, 400)
     const previousUrl = process.env.PI_EPIC_BROWSER_URL
     const previousToken = process.env.PI_EPIC_BROWSER_TOKEN
     process.env.PI_EPIC_BROWSER_URL = operation.bridge.url
     process.env.PI_EPIC_BROWSER_TOKEN = operation.bridge.token
-    let executeTool: (() => Promise<void>) | undefined
+    const tools = new Map<string, ToolDefinition>()
     try {
-      verifierTools({
-        registerTool: (tool) => {
-          if (tool.name !== 'browser_verify') return
-          assert.equal(tool.executionMode, 'sequential')
-          executeTool = async () => {
-            const result = await tool.execute(
-              'verification-tool',
-              { obligationId: 'counter', steps: obligation.steps } as never,
-              operation.signal,
-              undefined,
-              { model: { input: ['text', 'image'] } } as never
-            )
-            assert.equal(result.content[0]?.type, 'text')
-            const probe = JSON.parse(result.content[0].text) as BrowserProbe
-            const conclusion = await fetch(new URL('/conclude', toolBridge.url), {
-              method: 'POST', headers: { authorization: `Bearer ${toolBridge.token}` },
-              body: JSON.stringify({ obligationId: 'counter', conclusion: {
-                obligationId: 'counter', outcome: 'pass', basis: 'observations', evidenceIds: [probe.observations[0].id],
-                explanation: 'Click increments count to 1 on a fresh page.', limitations: [],
-                observations: [{ target: 'counter', targetIdentity: 'fresh page counter output', evidenceId: probe.observations[0].id, property: 'count after click', value: '1' }],
-                selfCheck: { alternativeExplanation: 'Count may start at 1.', counterEvidence: 'Fresh page initializes to 0 before the real click.', wouldPassIfBroken: false, reasoning: 'A broken click would leave count at 0.' },
-              } }),
-            })
-            assert.equal(conclusion.status, 200)
-          }
-        },
-      } as ExtensionAPI)
-      assert.ok(executeTool)
-      await executeTool()
+      verifierTools({ registerTool: tool => { tools.set(tool.name, tool as unknown as ToolDefinition) } } as ExtensionAPI)
+      const verify = tools.get('browser_verify')
+      const conclude = tools.get('browser_conclude')
+      assert.ok(verify && conclude)
+      const ctx = { model: { input: ['text', 'image'] } } as never
+      const result = await verify.execute('verification-tool', {
+        obligationId: 'counter',
+        steps: [...obligation.steps, {
+          action: 'observe', expression: "Number(document.querySelector('#count').textContent)",
+          measurement: { target: 'counter', targetIdentity: '#count', keys: ['count'] },
+        }],
+      } as never, operation.signal, undefined, ctx)
+      const probe = result.details as BrowserProbe
+      const conclusion = await conclude.execute('automatic', {
+        obligationId: 'counter', outcome: 'pass',
+        explanation: 'Click increments count to 1 on a fresh page.', limitations: [],
+        selfCheck: { alternativeExplanation: 'Count may start at 1.', counterEvidence: 'Fresh page initializes to 0 before the real click.', wouldPassIfBroken: false, reasoning: 'A broken click would leave count at 0.' },
+      } as never, operation.signal, undefined, ctx)
+      const saved = (conclusion.details as AcceptanceEvidence).conclusion
+      assert.deepEqual(saved?.evidenceIds, [probe.observations.at(-1)?.id])
+      assert.equal(saved?.observations[0].value, '1')
+      assert.equal(saved?.basis, 'observations')
     } finally {
       if (previousUrl === undefined) delete process.env.PI_EPIC_BROWSER_URL
       else process.env.PI_EPIC_BROWSER_URL = previousUrl
@@ -1461,7 +1495,11 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
     f.dependencies
   )
   const agentVerified = await f.store.read()
-  assert.equal(explorations, 2)
+  assert.deepEqual(explorations, [['width', 'counter'], ['counter']])
+  assert.notEqual(invocationIds[0], invocationIds[1])
+  const combined = agentVerified.cycles.at(-1)
+  assert.deepEqual(combined?.evidence.map(e => e.conclusion?.invocationId), invocationIds)
+  assert.deepEqual(combined?.probes?.map(p => p.obligationId), ['width', 'counter'])
   assert.equal(agentVerified.report?.readiness, 'verified')
   assert.equal(
     agentVerified.invocations.filter((i) => i.kind === 'repair').length,
@@ -1498,7 +1536,7 @@ test('real browser: live canvas images, video frame extraction and explicit conc
     const tools = new Map<string, ToolDefinition>()
     try {
       verifierTools({ registerTool: tool => { tools.set(tool.name, tool as unknown as ToolDefinition) } } as ExtensionAPI)
-      const verify = tools.get('browser_verify'), conclude = tools.get('browser_conclude')
+      const verify = tools.get('browser_verify'), conclude = tools.get('browser_conclude_explicit')
       const videoFrames = tools.get('browser_video_frames')
       assert.ok(verify && conclude && videoFrames)
       const ctx = { model: { input: ['text', 'image'] } } as never
@@ -1624,7 +1662,7 @@ test('real browser: game mouse controls and simultaneous held keys deliver real 
       { action: 'click_at', x: 160, y: 170, button: 'right' },
       { action: 'click_at', x: 180, y: 190, button: 'middle' },
       { action: 'observe', expression: 'window.events' },
-    ], 'game-input-invocation', f.dependencies.browserProbeLimits)
+    ], 'game-input-invocation', f.dependencies.browserProbeLimits, t.signal)
     assert.deepEqual(probe.probeErrors, [])
     assert.deepEqual(probe.runtimeErrors, [])
     assert.deepEqual(probe.observations[0].value, { combo: true, held: [], elapsed: true })
@@ -1676,7 +1714,7 @@ test('real browser: resize and custom Playwright steps retain measurements and i
       ` },
       { action: 'observe', expression: "document.querySelector('input').checked" },
       { action: 'capture', count: 1, intervalMs: 0 },
-    ], 'resize-invocation', f.dependencies.browserProbeLimits)
+    ], 'resize-invocation', f.dependencies.browserProbeLimits, t.signal)
     assert.deepEqual(probe.probeErrors, [])
     assert.deepEqual(probe.runtimeErrors, [])
     assert.deepEqual(probe.observations.map(o => o.value), [
@@ -1698,7 +1736,7 @@ test('real browser: resize and custom Playwright steps retain measurements and i
       browserActionContracts.playwright.example,
       browserActionContracts.inspect.example,
       { action: 'inspect', expression: '1' },
-    ], 'resize-invocation', f.dependencies.browserProbeLimits)
+    ], 'resize-invocation', f.dependencies.browserProbeLimits, t.signal)
     assert.deepEqual(examples.observations.map(o => o.value), [{ width: 1280 }, true, 1])
     assert.equal(examples.observations[1].passed, true)
     assert.equal(examples.observations[2].passed, false)
@@ -1714,7 +1752,7 @@ test('real browser: resize and custom Playwright steps retain measurements and i
       { action: 'observe', expression: '({overflowPx: 50})' },
       { action: 'playwright', code: 'await page.setViewportSize({width:900,height:900}); return true' },
       { action: 'observe', expression: '({overflowPx: 0})' },
-    ], 'resize-invocation', f.dependencies.browserProbeLimits)
+    ], 'resize-invocation', f.dependencies.browserProbeLimits, t.signal)
     assert.equal(fresh.observations[0].value, false)
     assert.deepEqual(fresh.observations[2].viewport, { width: 360, height: 640 })
     assert.deepEqual(fresh.observations[4].viewport, { width: 900, height: 900 })
@@ -1724,7 +1762,7 @@ test('real browser: resize and custom Playwright steps retain measurements and i
       browser.probe(obligation, [
         { action: 'observe', expression: 'true' },
         { action: 'playwright', code: 'return await page.getByRole(' },
-      ], 'resize-invocation', f.dependencies.browserProbeLimits),
+      ], 'resize-invocation', f.dependencies.browserProbeLimits, t.signal),
       /steps\[1\]\.code: Unexpected token/
     )
     assert.deepEqual(await fs.readdir(artifactRoot), before)
@@ -1736,12 +1774,83 @@ test('real browser: resize and custom Playwright steps retain measurements and i
     ] as const) {
       const failed = await browser.probe(obligation, [
         { action: 'playwright', code }, { action: 'observe', expression: 'true' },
-      ], 'resize-invocation', f.dependencies.browserProbeLimits)
+      ], 'resize-invocation', f.dependencies.browserProbeLimits, t.signal)
       assert.match(failed.probeErrors.join('\n'), error)
       assert.equal(failed.observations.length, 0)
       assert.equal(browser.browser.contexts().length, 0)
     }
   } finally { await browser.close() }
+})
+
+test('real browser: bridge bounds missing selectors, cancels disconnected probes and drains shutdown', { timeout: 20_000 }, async t => {
+  const f = await fixture(t, 0)
+  const port = await availablePort()
+  await fs.writeFile(path.join(f.root, 'counter.html'), '<main>Ready</main>')
+  const browser = await BrowserExecution.open({
+    state: { ...f.state, devServer: {
+      command: process.execPath, args: [path.resolve('tests/fixtures/acceptance-server.mjs'), String(port)],
+      url: `http://127.0.0.1:${port}/`, readySelector: 'main',
+    } },
+    operation: { signal: new AbortController().signal, remainingMs: () => 60_000 },
+    executablePath: undefined, maxOutputBytes: 5000,
+    artifactRoot: path.dirname(f.store.file), identity: 'bridge-cycle', attempt: 1, nowMs: Date.now,
+  })
+  t.after(() => browser.close())
+  const probes: BrowserProbe[] = []
+  assert.ok(f.record.plan)
+  const bridge = await openBrowserBridge(browser, {
+    ...f.record.plan,
+    obligations: [{ id: 'check', criterionId: 'T1:AC1', method: 'agent_browser', expected: 'Ready' }],
+  }, {
+    invocationId: 'bridge-test', probes,
+    limits: { ...f.dependencies.browserProbeLimits, actionTimeoutMs: 1500 },
+    async persistConclusion() { assert.fail('Unexpected conclusion') },
+  })
+  let closed = false
+  t.after(async () => { if (!closed) await bridge.close() })
+  const post = (step: BrowserStep, signal: AbortSignal) => fetch(bridge.url, {
+    method: 'POST', headers: { authorization: `Bearer ${bridge.token}` },
+    body: JSON.stringify({ obligationId: 'check', steps: [step] }), signal,
+  })
+  const missing = await post({ action: 'visible', selector: 'text=Missing', value: '' }, t.signal)
+  assert.equal(missing.status, 200)
+  assert.match(probes[0].probeErrors.join(' '), /timed out|Timeout/)
+  assert.equal(browser.browser.contexts().length, 0)
+
+  const start = async (controller: AbortController, waitForStep: boolean) => {
+    const failed = assert.rejects(post({
+      action: 'observe', expression: "location.hash = 'probing'; new Promise(() => {})",
+    }, controller.signal), /abort|fetch failed/i)
+    while (true) {
+      const context = browser.browser.contexts()[0]
+      if (context && (!waitForStep || context.pages()[0]?.url().endsWith('#probing'))) break
+      t.signal.throwIfAborted()
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    return { failed }
+  }
+  const client = new AbortController()
+  const first = await start(client, true)
+  const busy = await post({ action: 'observe', expression: '1' }, t.signal)
+  assert.equal(busy.status, 409)
+  client.abort()
+  await first.failed
+  let retry: Response
+  do {
+    await new Promise(resolve => setTimeout(resolve, 20))
+    retry = await post({ action: 'observe', expression: '42' }, t.signal)
+  } while (retry.status === 409)
+  assert.equal(retry.status, 200)
+  assert.equal(probes.length, 2)
+  assert.equal(probes[1].observations[0].value, 42)
+
+  const last = await start(new AbortController(), false)
+  await bridge.close()
+  closed = true
+  await last.failed
+  assert.equal(browser.browser.contexts().length, 0)
+  assert.equal(probes.length, 2)
+  assert.ok(browser.browser.isConnected())
 })
 
 for (const step of [
@@ -1762,7 +1871,7 @@ for (const step of [
     try {
       const timeout = setTimeout(() => controller.abort(new Error('Deadline exhausted')), 300)
       const probe = await browser.probe({ id: 'cancel', criterionId: 'T1:AC1', expected: 'Observe result', method: 'agent_browser' },
-        [step], 'cancel-invocation', f.dependencies.browserProbeLimits)
+        [step], 'cancel-invocation', f.dependencies.browserProbeLimits, t.signal)
       clearTimeout(timeout)
       assert.ok(probe.probeErrors.length)
       assert.equal(browser.browser.contexts().length, 0)
@@ -4637,3 +4746,77 @@ test('interrupted verification retains current observations and identifies earli
   record.cycles[1].plan = { ...plan, version: 2 }
   assert.ok(report().criteria.every(c => !c.revalidation && c.status === 'manual_review_pending'))
 })
+
+for (const scenario of ['interrupted', 'changed inputs', 'crash', 'edit during retry'] as const) {
+  test(`real browser: obligation retry after ${scenario}`, async t => {
+    const f = await fixture(t, 0)
+    const port = await availablePort()
+    await fs.writeFile(path.join(f.root, 'counter.html'), '<main>Ready</main>')
+    const state = { ...f.state, devServer: {
+      command: process.execPath,
+      args: [path.resolve('tests/fixtures/acceptance-server.mjs'), String(port)],
+      url: 'http://127.0.0.1:' + port + '/', readySelector: 'main',
+    } }
+    const ids = ['defect', 'gap', 'revoked', 'invalid', 'missing']
+    f.record.plan = { ...f.plan, obligations: ids.map(id => ({
+      id, criterionId: 'T1:AC1', expected: 'Title is visible', method: 'agent_browser' as const,
+    })) }
+    await f.store.write(f.record)
+    const open = BrowserExecution.open
+    let scope: BrowserExecution
+    t.mock.method(BrowserExecution, 'open', async (input: Parameters<typeof open>[0]) => {
+      scope = await open(input)
+      return scope
+    })
+    const requests: string[][] = []
+    f.dependencies.explore = async (_state, plan, operation) => {
+      assert.ok(operation.bridge)
+      const { url, token } = operation.bridge
+      requests.push(plan.obligations.map(o => o.id))
+      if (requests.length > 1) {
+        if (requests.length === 2 && scenario === 'edit during retry')
+          await fs.writeFile(path.join(f.root, 'candidate.txt'), 'edited during retry')
+        return
+      }
+      const post = async (endpoint: string, body: unknown) => {
+        const response = await fetch(new URL(endpoint, url), {
+          method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body),
+        })
+        const result = await response.json()
+        assert.equal(response.status, 200, JSON.stringify(result))
+        return result as AcceptanceEvidence
+      }
+      const probe = (obligationId: string) => post('/scenario', { obligationId, steps: [
+        { action: 'observe', expression: 'document.title', measurement: {
+          target: 'document', targetIdentity: 'document', keys: ['title'],
+        } },
+      ] })
+      for (const obligationId of ids.slice(0, -1)) {
+        const defect = obligationId === 'defect'
+        if (defect) await probe(obligationId)
+        const result = await post('/conclude', { obligationId, conclusion: {
+          obligationId, outcome: defect ? 'fail' : 'inconclusive',
+          gap: defect ? undefined : 'not_attempted', explanation: defect ? 'Empty title' : 'No observation',
+          limitations: [], selfCheck: { alternativeExplanation: 'Title could appear later',
+            counterEvidence: 'Page ready', wouldPassIfBroken: false, reasoning: 'Read title after readiness' },
+        } })
+        if (obligationId === 'revoked') await probe(obligationId)
+        if (obligationId === 'invalid') await fs.writeFile(result.artifacts[0], '{}')
+      }
+      if (scenario === 'changed inputs') await fs.writeFile(path.join(f.root, 'candidate.txt'), 'edited')
+      if (scenario === 'crash') await scope.browser.close()
+      throw new Error('Verifier interrupted before completion')
+    }
+    await runTaskVerification(state, new AbortController().signal, f.dependencies)
+    const record = await f.store.read()
+    const first = record.cycles[0]
+    const pending = scenario === 'interrupted' || scenario === 'edit during retry' ? ids.slice(2) : ids
+    assert.deepEqual(requests.slice(0, 2), [ids, pending])
+    assert.deepEqual(first.evidence.map(e => [e.obligationId, e.outcome]),
+      scenario === 'interrupted' ? [['defect', 'fail'], ['gap', 'inconclusive']] : [])
+    const problem = first.problems.find(p => p.stage === 'browser_exploration')
+    assert.deepEqual(problem?.obligationIds, scenario === 'interrupted' ? pending : ids)
+    if (scenario === 'edit during retry') assert.match(problem?.message ?? '', /Cannot combine evidence/)
+    assert.equal(record.invocations.filter(i => i.kind === 'infrastructure').length, 1)
+  })
+}

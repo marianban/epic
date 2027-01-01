@@ -225,8 +225,8 @@ export class BrowserExecution {
       ],
     }
   }
-  probe(obligation: VerificationObligation, steps: BrowserStep[], invocationId: string, limits: BrowserProbeLimits) {
-    return runBrowserProbe({ browser: this.browser, execution: this.input, obligation, steps, invocationId, limits,
+  probe(obligation: VerificationObligation, steps: BrowserStep[], invocationId: string, limits: BrowserProbeLimits, requestSignal: AbortSignal) {
+    return runBrowserProbe({ browser: this.browser, execution: this.input, obligation, steps, invocationId, limits, requestSignal,
       awaitCancellation: async () => {
         if (!this.abortCleanup) throw new Error('Missing browser cancellation.')
         await this.abortCleanup

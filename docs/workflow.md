@@ -179,7 +179,11 @@ flowchart TD
     Browser -->|Yes| Ready["Record readiness, smoke results and errors"]
     Browser -->|No| Evidence["Collect independent evidence"]
     Ready --> Evidence
-    Evidence --> Source["Review selected source questions in one read-only invocation when due"]
+    Evidence --> RetryBrowser{"Missing or invalid browser conclusions and retry available?"}
+    RetryBrowser -->|Yes| RetryScope["Revalidate inputs and artifacts, then retry unresolved obligations"]
+    RetryScope --> Combined["Validate combined evidence"]
+    RetryBrowser -->|No| Source["Review selected source questions in one read-only invocation when due"]
+    Combined --> Source
     Source --> Complete{"Required suites executed?"}
     Complete -->|No| Results
     Complete -->|Yes| Review["Inspect implementation, change scope and each planned case against raw evidence"]
@@ -313,9 +317,17 @@ Generated checks report missing required files and malformed deliverables as fai
 
 The evidence reviewer receives the exact approved obligation and case ID pairs. It records inspected obligations separately and submits `caseInspections: []` when no structured cases exist. Probe IDs identify executions and cannot substitute for case IDs.
 
-For a structured obligation, `browser_conclude` requires one `caseResults` entry for each local case ID. Each entry supplies an outcome and evidence records that map a named key to a probe ID, a measurement or image ID, and the matching observation property. A key can have several records. A blocked case describes its gap. The runtime checks the approved specification, conclusion, probe records and cited image content again at acceptance. Checkpoint recovery validates those artifacts and retains the case inspections with their original verification attempt.
+Each Verifier probe has up to 15 seconds for page readiness and for each individual action, subject to the remaining task deadline. A timed-out action ends the probe and records an error. If the Verifier disconnects, the bridge cancels the active probe and waits for cleanup before allowing another probe. A disconnected probe cannot supply new evidence.
 
-The Verifier receives the approved `expected` text unchanged and chooses selectors and Playwright operations against the running application. For each case it cites evidence IDs and records the target identity, actual inputs, measured values, units, coordinate frame and calculation. For numeric layout checks the Verifier samples consecutive frames in the page when required and uses measured values without optional video frames. It challenges its conclusion in a self-check. The independent Reviewer checks the original rule against the probe steps and raw observations, including whether the probe used rendered CSS bounds or backing dimensions. Missing measurements are inconclusive. Use the existing targeted evidence retry and send persistent gaps to human review.
+When a Verifier invocation ends with missing or invalid conclusions, the extension uses the task’s shared infrastructure retry allowance and remaining time. It validates each conclusion, including those submitted before an agent error. Valid passes, failures, likely failures and inconclusive results keep their original invocation IDs and artifacts. A later probe for the same obligation revokes its earlier conclusion until the Verifier concludes again.
+
+Within the same cycle, the retry prompt and browser tools cover only unresolved obligations. A browser crash invalidates the interrupted invocation. Changed verification inputs before the retry require a fresh browser batch. If inputs change while collecting replacement evidence, the extension rejects the combination. It checks the combined results against the complete browser plan before independent review. This retry leaves the later repair, gap review and final verification steps unchanged.
+
+On `browser_verify`, the Verifier can name measurements on `observe` and `playwright` steps. A declaration such as `"measurement":{"caseId":"desktop","target":"panel","targetIdentity":"#panel","keys":["width","height"]}` binds the returned object's properties to approved evidence keys. A single key can also bind a scalar. Omit `caseId` for obligations without a specification. The tool reports missing keys, ambiguous mappings and collection problems across the current invocation for this obligation. Coverage alone cannot establish a pass.
+
+By default the Verifier submits its judgment and self-check through `browser_conclude`. This tool accepts no manual citations. The runtime cites all named samples, including repeated measurements of the same subject in one probe. An overall pass applies to every case. Other structured outcomes require a judgment per case, including gaps or suspected failures when applicable. Images, unnamed observations, or a key shared by different targets or probes require `browser_conclude_explicit`. In that mode the Verifier supplies observation and image IDs, structured observations, basis and the full evidence mapping for each planned case. Both paths produce the same review record and require the Verifier’s self-check. The runtime checks the approved specification, conclusion, probe records and cited image content again at acceptance. Checkpoint recovery validates those artifacts and retains the case inspections with their original verification attempt.
+
+The Verifier receives the approved `expected` text unchanged and chooses selectors and Playwright operations against the running application. For each case it identifies the evidence and records the target identity, actual inputs, measured values, units, coordinate frame and calculation. For numeric layout checks the Verifier samples consecutive frames in the page when required and uses measured values without optional video frames. It challenges its conclusion in a self-check. The independent Reviewer checks the original rule against the probe steps and raw observations, including whether the probe used rendered CSS bounds or backing dimensions. Missing measurements are inconclusive. Use the existing targeted evidence retry and send persistent gaps to human review.
 
 The extension checks Playwright step syntax during plan submission and again before opening a probe page. A syntax error identifies the step for correction in the same session. Each probe that runs records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
 

@@ -1,3 +1,4 @@
+import { conclusionTools } from './browser-conclusion-tools.ts'
 import { checkToolName } from './verification-check-tool.ts'
 import { shellValidationToolName } from './shell-validation-tool.ts'
 import {
@@ -412,7 +413,7 @@ export async function runAgent(
       ...(sourceReview ? [] : [shellValidationToolName, checkToolName]),
       ...(toolName ? [toolName] : []),
       ...(options.bridge
-        ? ['browser_verify', 'browser_video_frames', 'browser_conclude']
+        ? ['browser_verify', 'browser_video_frames', ...conclusionTools.map(tool => tool.name)]
         : []),
     ].join(','),
   ]

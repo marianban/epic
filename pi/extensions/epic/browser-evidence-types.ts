@@ -1,6 +1,7 @@
 import type { BrowserStep, EvidenceGap, EvidenceOutcome, SuspectedFailure } from './verification-types.ts'
 
 export interface BrowserProbeLimits {
+  actionTimeoutMs: number
   maxFrames: number
   maxCaptureDurationMs: number
 }
@@ -114,6 +115,11 @@ export interface RecordedBrowserConclusion extends BrowserConclusion {
 }
 
 export interface BrowserProbeResponse {
+  coverage?: {
+    complete: boolean
+    cases: { caseId?: string; missing: string[]; ambiguous: string[] }[]
+    problems: string[]
+  }
   probe: BrowserProbe
   images: { id: string; mimeType: 'image/png'; data: string }[]
 }

@@ -844,7 +844,7 @@ export function createEpicServices(
           createFindingId: randomUUID,
           timer: dependencies.timer,
           executablePath: configuration.checks.browserSmoke.executablePath,
-          browserProbeLimits: { maxFrames: 12, maxCaptureDurationMs: 10_000 },
+          browserProbeLimits: { actionTimeoutMs: 15_000, maxFrames: 12, maxCaptureDurationMs: 10_000 },
           maxOutputBytes: configuration.maxOutputBytes,
           checks: (current, suite, operation) =>
             this.checks(current, suite, operation),

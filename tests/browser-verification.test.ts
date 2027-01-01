@@ -318,7 +318,9 @@ test('step-free centering uses viewport CSS bounds through probe and conclusion'
   }
   const prompt = browserVerificationPrompt(plan, [])
   assert.ok(prompt.includes(JSON.stringify(plan)))
-  assert.match(prompt, /each case cite evidence IDs/)
+  assert.match(prompt, /each case use named measurements by default/)
+  assert.match(prompt, /runtime cites every named sample/)
+  assert.match(prompt, /ambiguous keys.*use browser_conclude_explicit/)
   assert.match(prompt, /numeric geometry alone use observation evidence/)
   assert.match(prompt, /Missing required measurements.*inconclusive/)
 
@@ -340,6 +342,7 @@ test('step-free centering uses viewport CSS bounds through probe and conclusion'
   }
   const deadline = Date.now() + 15000
   const probe = await runBrowserProbe({
+    requestSignal: new AbortController().signal,
     ...run,
     browser,
     execution: {
@@ -357,7 +360,7 @@ test('step-free centering uses viewport CSS bounds through probe and conclusion'
         remainingMs: () => deadline - Date.now(),
       },
     },
-    limits: { maxFrames: 12, maxCaptureDurationMs: 10000 },
+    limits: { actionTimeoutMs: 15_000, maxFrames: 12, maxCaptureDurationMs: 10000 },
     awaitCancellation: async () => assert.fail('Unexpected cancellation'),
     monitor: (page, errors) => {
       page.on('pageerror', (error) => errors.push(error.message))

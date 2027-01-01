@@ -1,16 +1,6 @@
 import type { BrowserProbeResponse } from './browser-evidence-types.ts'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
-
-const suspectedFailureSchema = {
-  type: 'object',
-  properties: {
-    contradiction: { type: 'string' },
-    uncertainty: { type: 'string' },
-    confirmationCheck: { type: 'string' },
-  },
-  required: ['contradiction', 'uncertainty', 'confirmationCheck'],
-  additionalProperties: false,
-} as const
+import { conclusionTools } from './browser-conclusion-tools.ts'
 
 /** Loaded only into the verifier subprocess; the parent retains resource ownership. */
 export default function verifierTools(pi: ExtensionAPI): void {
@@ -39,6 +29,10 @@ export default function verifierTools(pi: ExtensionAPI): void {
       },
       body: JSON.stringify(parameters),
       signal,
+    }).catch((error: unknown) => {
+      if (error instanceof Error && error.cause instanceof Error)
+        throw new Error(`Browser bridge: ${error.message}: ${error.cause.message}`, { cause: error })
+      throw error
     })
     if (!response.ok)
       throw new Error(`Browser verification failed: ${await response.text()}`)
@@ -46,7 +40,7 @@ export default function verifierTools(pi: ExtensionAPI): void {
   }
   const probeOutput = (result: BrowserProbeResponse) => ({
     content: [
-      { type: 'text' as const, text: JSON.stringify(result.probe) },
+      { type: 'text' as const, text: JSON.stringify({ ...result.probe, coverage: result.coverage }) },
       ...result.images.flatMap((frame) => [
         { type: 'text' as const, text: `Image evidence ID: ${frame.id}` },
         { type: 'image' as const, mimeType: frame.mimeType, data: frame.data },
@@ -59,7 +53,7 @@ export default function verifierTools(pi: ExtensionAPI): void {
     executionMode: 'sequential',
     label: 'Verify browser behavior',
     description:
-      'Run a probe on a FRESH isolated page; all page state is lost after this call. Repeat setup on every new probe. Choose steps freely to measure the approved expectation. Returns recorded observations with evidence IDs and requested screenshots as actual images. This tool does NOT establish a pass. Use browser_conclude afterward to explain and cite the evidence. Actions: click/press/text/visible (selector,value), pointer(x,y), mouse_down/mouse_up(button: left/middle/right), click_at(x,y,button), hold(keys,durationMs, at most 10000), resize(width,height), playwright(code), key_down/key_up(key), wait(durationMs, at most 10000), observe/inspect/fixture(expression), capture(count,intervalMs,optional selector). Mouse coordinates are viewport CSS pixels. hold presses keys together and releases them afterward, including on failure/cancellation; use separate key_down/key_up steps to capture while keys remain held. Capture at chosen points; at most 12 frames and 10000ms total sequence intervals per call. Fixture results cannot prove behavior. inspect must return true but inspect:true and visibility alone cannot prove the expectation. Prefer observe for arbitrary JSON measurements. resize changes the actual viewport and records before/after dimensions; do not use window.resizeTo. playwright runs an async JavaScript body with page (runtime-owned Playwright Page) and timeoutMs (remaining budget); use it when no predefined action fits, await all work, and return JSON-serializable measurements. Its return is an observation, never an automatic pass. Use capture for image evidence. Do not create or close pages/contexts/browsers or start a server. For motion, capture or measure at least twice within this call.',
+      'Run a probe on a FRESH isolated page; all page state is lost after this call. Repeat setup on every new probe. Text selectors only match DOM text. For text drawn inside a canvas, locate the canvas and inspect a capture. Choose steps freely to measure the approved expectation. Returns recorded observations with evidence IDs and requested screenshots as actual images. This tool does NOT establish a pass. Name measurements on observe and playwright steps so browser_conclude can cite them automatically. Actions: click/press/text/visible (selector,value), pointer(x,y), mouse_down/mouse_up(button: left/middle/right), click_at(x,y,button), hold(keys,durationMs, at most 10000), resize(width,height), playwright(code), key_down/key_up(key), wait(durationMs, at most 10000), observe/inspect/fixture(expression), capture(count,intervalMs,optional selector). Mouse coordinates are viewport CSS pixels. hold presses keys together and releases them afterward, including on failure/cancellation; use separate key_down/key_up steps to capture while keys remain held. Capture at chosen points; at most 12 frames and 10000ms total sequence intervals per call. Fixture results cannot prove behavior. inspect must return true but inspect:true and visibility alone cannot prove the expectation. Prefer observe for arbitrary JSON measurements. resize changes the actual viewport and records before/after dimensions; do not use window.resizeTo. playwright runs an async JavaScript body with page (runtime-owned Playwright Page) and timeoutMs (remaining budget); use it when no predefined action fits, await all work, and return JSON-serializable measurements. Its return is an observation, never an automatic pass. Use capture for image evidence. Do not create or close pages/contexts/browsers or start a server. For motion, capture or measure at least twice within this call. Add measurement:{caseId,target,targetIdentity,keys:[...]} using exact specification evidence keys. Omit caseId without a specification. Return an object with those keys or one scalar for a single key. Check coverage for missing or ambiguous keys.',
     parameters: {
       type: 'object',
       properties: {
@@ -101,107 +95,32 @@ export default function verifierTools(pi: ExtensionAPI): void {
       return probeOutput(result)
     },
   })
-  pi.registerTool({
-    name: 'browser_conclude',
-    executionMode: 'sequential',
-    label: 'Conclude browser verification',
-    description:
-      'Conclude one obligation using recorded evidence IDs from this invocation. Supply structured observations identifying the target, its distinguishing identity, evidenceId, property, and observed value for every cited measurement/image. Record an explicit selfCheck: alternativeExplanation, counterEvidence, wouldPassIfBroken, reasoning. A pass requires wouldPassIfBroken=false. Motion observations must track the same target identity/property at different times in one probe. Explain why observations establish the expectation, and list limitations honestly. Pass/fail/likely-fail needs cited evidence; inconclusive needs gap. Use likely-fail for an observed contradiction with a specific uncertainty, and provide suspectedFailure containing contradiction, uncertainty, and confirmationCheck. Both fail and likely-fail trigger repair. A completed interaction with visibly incorrect behavior requires repair; investigate the application first rather than speculate about automation. An infrastructure explanation requires concrete evidence of a tool or delivery failure. Use inconclusive when evidence cannot judge behavior, not for an observed contradiction with an uncertain cause. basis is observations, visual (cite images), or motion (cite two timed records in one probe and explain temporalComparison). When combining independent fresh-page probes, explain separateExecutions. Runtime errors prevent pass. Invalid conclusions return feedback; correct them or report inconclusive. Prose outside this tool cannot establish acceptance.',
-    parameters: {
-      type: 'object',
-      properties: {
-        obligationId: { type: 'string' },
-        outcome: { type: 'string', enum: ['pass', 'fail', 'likely-fail', 'inconclusive'] },
-        gap: {
-          type: 'string',
-          enum: ['blocked', 'not_attempted', 'inconclusive'],
-        },
-        evidenceIds: { type: 'array', items: { type: 'string' } },
-        explanation: { type: 'string' },
-        observations: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              target: { type: 'string' },
-              targetIdentity: { type: 'string' },
-              evidenceId: { type: 'string' },
-              property: { type: 'string' },
-              value: { type: 'string' },
-            },
-            required: ['target', 'targetIdentity', 'evidenceId', 'property', 'value'],
-            additionalProperties: false,
+  for (const tool of conclusionTools) {
+    pi.registerTool({
+      ...tool,
+      executionMode: 'sequential',
+      async execute(_id, parameters, signal, _update, ctx) {
+        checkVision(ctx.model)
+        const manual = tool.name === 'browser_conclude_explicit'
+        const hasIds = 'evidenceIds' in parameters
+        const hasObservations = 'observations' in parameters
+        if (manual && (!hasIds || !hasObservations || !parameters.basis))
+          throw new Error('Explicit citations require evidenceIds, observations and basis.')
+        if (!manual && (hasIds || hasObservations || parameters.basis === 'visual'))
+          throw new Error('Use browser_conclude_explicit for manual citations or visual evidence.')
+        const result = await request(
+          new URL('/conclude', url).href,
+          {
+            obligationId: parameters.obligationId,
+            conclusion: parameters,
           },
-        },
-        caseResults: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              caseId: { type: 'string' },
-              outcome: { type: 'string', enum: ['pass', 'fail', 'likely-fail', 'inconclusive'] },
-              gap: { type: 'string' },
-              suspectedFailure: suspectedFailureSchema,
-              evidence: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    key: { type: 'string' }, probeId: { type: 'string' },
-                    evidenceId: { type: 'string' }, property: { type: 'string' },
-                  },
-                  required: ['key', 'probeId', 'evidenceId', 'property'],
-                  additionalProperties: false,
-                },
-              },
-            },
-            required: ['caseId', 'outcome', 'evidence'],
-            additionalProperties: false,
-          },
-        },
-        selfCheck: {
-          type: 'object',
-          properties: {
-            alternativeExplanation: { type: 'string' },
-            counterEvidence: { type: 'string' },
-            wouldPassIfBroken: { type: 'boolean' },
-            reasoning: { type: 'string' },
-          },
-          required: ['alternativeExplanation', 'counterEvidence', 'wouldPassIfBroken', 'reasoning'],
-          additionalProperties: false,
-        },
-        suspectedFailure: suspectedFailureSchema,
-        limitations: { type: 'array', items: { type: 'string' } },
-        basis: { type: 'string', enum: ['observations', 'visual', 'motion'] },
-        separateExecutions: { type: 'string' },
-        temporalComparison: { type: 'string' },
+          signal
+        )
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+          details: result,
+        }
       },
-      required: [
-        'obligationId',
-        'outcome',
-        'evidenceIds',
-        'explanation',
-        'observations',
-        'selfCheck',
-        'limitations',
-        'basis',
-      ],
-      additionalProperties: false,
-    },
-    async execute(_id, parameters, signal, _update, ctx) {
-      checkVision(ctx.model)
-      const result = await request(
-        new URL('/conclude', url).href,
-        {
-          obligationId: parameters.obligationId,
-          conclusion: parameters,
-        },
-        signal
-      )
-      return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
-        details: result,
-      }
-    },
-  })
+    })
+  }
 }

@@ -1,16 +1,13 @@
+import { exploreBrowserObligations } from './browser-exploration.ts'
 import { checkpointStage } from './verification-checkpoint.ts'
 import { randomUUID } from 'node:crypto'
 import {
   collectProjectChanges,
   verifyProjectChanges,
 } from './verification-project-changes.ts'
-import { taskHistory } from './task-history.ts'
 import { BrowserExecution } from './browser-execution.ts'
-import { openBrowserBridge } from './browser-bridge.ts'
-import { browserProbeArtifacts } from './browser-evidence-types.ts'
 import { verifyPlannedCommand } from './verification-command-correction.ts'
 import { persistImmutableJsonArtifact } from './persistence.ts'
-import { validateAcceptanceEvidence } from './acceptance-validation.ts'
 import type { VerificationDependencies } from './verification-runner.ts'
 import type { VerificationStore } from './verification-store.ts'
 import type { EpicDomainState } from './types.ts'
@@ -226,92 +223,9 @@ export async function collectObservations(
     }
     if (plan.obligations.some((o) => o.method === 'agent_browser')) {
       if (browser) {
-        const probes: NonNullable<VerificationCycle['probes']> = []
-        cycle.probes = probes
-        let errors: string[] = []
-        try {
-          await retry(async () => {
-            const scope = await connectedBrowser()
-            const invocationId = randomUUID()
-            // A new invocation must establish its own conclusions; never reuse
-            // a prior pass when a later probe fails or remains inconclusive.
-            cycle.evidence = cycle.evidence.filter(
-              (e) => e.method !== 'agent_browser'
-            )
-            await store.write(record)
-            const bridge = await openBrowserBridge(scope, plan, {
-              invocationId,
-              probes,
-              limits: dependencies.browserProbeLimits,
-              async persistConclusion(result) {
-                cycle.evidence = cycle.evidence.filter(
-                  (entry) => entry.obligationId !== result.obligationId
-                )
-                cycle.evidence.push(result)
-                await store.write(record)
-              },
-            })
-            try {
-              await dependencies.explore(
-                state,
-                plan,
-                {
-                  ...operation,
-                  taskHistory: taskHistory(record, 'verifier'),
-                  bridge: { ...bridge, invocationId },
-                },
-                errors
-              )
-              if (!scope.browser.isConnected() || scope.crashed)
-                throw new Error('Browser crashed during exploration.')
-              const validated = await validateAcceptanceEvidence(
-                bridge.evidence,
-                {
-                  ...plan,
-                  obligations: plan.obligations.filter(
-                    (o) => o.method === 'agent_browser'
-                  ),
-                },
-                identity,
-                cycle.attempt,
-                root
-              )
-              errors = validated.problems
-              if (errors.length)
-                throw new Error(
-                  `Invalid verifier evidence: ${errors.join(' ')}`
-                )
-            } catch (error) {
-              if (!scope.browser.isConnected() || scope.crashed) {
-                cycle.evidence = cycle.evidence.filter(
-                  (e) => e.method !== 'agent_browser'
-                )
-                throw new Error(
-                  'Browser crashed during exploration. ' + errorText(error),
-                  { cause: error }
-                )
-              }
-              throw error
-            } finally {
-              if (scope.browser.isConnected() && !scope.crashed)
-                cycle.evidence = [...cycle.evidence.filter(e => e.method !== 'agent_browser'), ...bridge.evidence]
-              cycle.artifacts.push(...probes.flatMap(browserProbeArtifacts))
-              cycle.artifacts.push(
-                ...bridge.evidence.flatMap((e) => e.artifacts)
-              )
-              await bridge.close()
-              await store.write(record)
-            }
-          })
-        } catch (error) {
-          cycle.problems.push({
-            stage: 'browser_exploration',
-            obligationIds: plan.obligations
-              .filter((o) => o.method === 'agent_browser')
-              .map((o) => o.id),
-            message: `Verifier exploration: ${errorText(error)}`,
-          })
-        }
+        await exploreBrowserObligations({
+          state, cycle, plan, record, store, dependencies, operation, retry, root, connectedBrowser,
+        })
       } else {
         const actual =
           cycle.problems

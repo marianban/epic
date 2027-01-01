@@ -1,3 +1,4 @@
+import { currentBrowserProbes, assembleConclusion, type BrowserJudgment } from './browser-measurements.ts'
 import { caseProbeDigest } from './browser-case-artifacts.ts'
 import { assertBrowserCases, hasMeasurement } from './browser-case-evidence.ts'
 import { assertViewportPass } from './viewport-bounds.ts'
@@ -12,7 +13,6 @@ import type {
   VerificationObligation,
 } from './verification-types.ts'
 import type {
-  BrowserConclusion,
   BrowserProbe,
 } from './browser-evidence-types.ts'
 
@@ -21,7 +21,7 @@ function nonEmpty(value: unknown): value is string {
 }
 
 export async function concludeBrowserProbe(input: {
-  conclusion: BrowserConclusion
+  conclusion: BrowserJudgment
   obligation: VerificationObligation
   probes: BrowserProbe[]
   invocationId: string
@@ -30,7 +30,8 @@ export async function concludeBrowserProbe(input: {
   artifactRoot: string
   nowMs(): number
 }): Promise<AcceptanceEvidence> {
-  const c = input.conclusion
+  const current = currentBrowserProbes(input.probes, input.obligation, input)
+  const c = assembleConclusion(input.conclusion, input.obligation, current)
   if (c.obligationId !== input.obligation.id)
     throw new Error('Conclusion identifies a different obligation.')
   if (
@@ -55,14 +56,6 @@ export async function concludeBrowserProbe(input: {
       'Only inconclusive conclusions require a blocked/not_attempted/inconclusive gap.'
     )
   assertSuspectedFailure(c.outcome, c.suspectedFailure)
-  const current = input.probes.filter(
-    (p) =>
-      p.obligationId === input.obligation.id &&
-      p.criterionId === input.obligation.criterionId &&
-      p.invocationId === input.invocationId &&
-      p.identity === input.identity &&
-      p.attempt === input.attempt
-  )
   const ids = new Set(c.evidenceIds)
   const available = new Set(
     current.flatMap((p) => [

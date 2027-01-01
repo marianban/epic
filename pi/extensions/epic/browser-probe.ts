@@ -1,3 +1,5 @@
+import { browserActionOperation, ownBrowserContext } from './browser-action.ts'
+import { validateMeasurement } from './browser-measurements.ts'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -23,6 +25,7 @@ export async function runBrowserProbe(input: {
   obligation: VerificationObligation
   steps: BrowserStep[]
   invocationId: string
+  requestSignal: AbortSignal
   limits: BrowserProbeLimits
   awaitCancellation(): Promise<void>
   ready(page: Page): Promise<void>
@@ -35,9 +38,13 @@ export async function runBrowserProbe(input: {
   )
     throw new Error('A browser probe requires 1–100 steps.')
   input.steps.forEach((step, i) => validateBrowserStep(step, `steps[${i}]`))
+  input.steps.forEach(step => validateMeasurement(step, input.obligation))
   validateCaptureBudget(input.steps, input.limits)
   const execution = input.execution
-  execution.operation.remainingMs()
+  const timeout = new AbortController()
+  const local = AbortSignal.any([input.requestSignal, timeout.signal])
+  const operation = browserActionOperation(execution.operation, local, input.limits.actionTimeoutMs)
+  operation.remainingMs()
   const id = randomUUID()
   const probe: BrowserProbe = {
     id,
@@ -58,29 +65,42 @@ export async function runBrowserProbe(input: {
   }
   const viewport = { width: 1280, height: 720 }
   const context = await input.browser.newContext({ viewport })
+  let closeContext = () => context.close()
   const videoPath = path.join(execution.artifactRoot, `${id}-video.webm`)
   const stepTimings: ProbeVideo['stepTimings'] = []
   let recording: { page: Page; startedAt: number } | undefined
   let tracing = false
   let captureDurationMs = 0
   try {
-    execution.operation.remainingMs()
+    operation.remainingMs()
     await context.tracing.start({ screenshots: true, snapshots: true })
     tracing = true
+    // Closing a context during newPage can leave Playwright waiting for
+    // a page event that never arrives. Check for disconnects after setup.
     const page = await context.newPage()
+    closeContext = ownBrowserContext(context, local)
+    local.throwIfAborted()
     const videoStartedAt = execution.nowMs()
     await page.screencast.start({ path: videoPath, size: viewport })
     recording = { page, startedAt: videoStartedAt }
     input.monitor(page, probe.runtimeErrors)
-    await input.ready(page)
+    const readyTimer = setTimeout(() => timeout.abort(new Error('Browser readiness timed out.')), operation.remainingMs())
+    try {
+      await input.ready(page)
+    } finally {
+      clearTimeout(readyTimer)
+    }
     for (const [stepIndex, step] of input.steps.entries()) {
-      execution.operation.remainingMs()
+      const budget = operation.remainingMs()
       const timing = {
         stepIndex,
         startOffsetMs: execution.nowMs() - videoStartedAt,
         endOffsetMs: 0,
       }
       stepTimings.push(timing)
+      const timer = setTimeout(() => timeout.abort(new Error(
+        `Browser step ${stepIndex} (${step.action}) timed out after ${budget}ms.`
+      )), budget)
       try {
         if (step.action === 'capture') {
           const start = execution.nowMs()
@@ -89,7 +109,7 @@ export async function runBrowserProbe(input: {
             step,
             stepIndex,
             artifactRoot: execution.artifactRoot,
-            operation: execution.operation,
+            operation,
             nowMs: execution.nowMs,
             images: probe.images,
             maxDurationMs:
@@ -100,7 +120,7 @@ export async function runBrowserProbe(input: {
           const observation = await executeBrowserStep(
             page,
             step,
-            execution.operation
+            operation
           )
           if (observation)
             probe.observations.push({
@@ -116,25 +136,26 @@ export async function runBrowserProbe(input: {
             })
         }
       } finally {
+        clearTimeout(timer)
         timing.endOffsetMs = execution.nowMs() - videoStartedAt
       }
+      local.throwIfAborted()
       if (probe.runtimeErrors.length) break
     }
   } catch (error) {
-    probe.probeErrors.push(
-      error instanceof Error ? error.message : String(error)
-    )
+    const cause = local.aborted ? local.reason : error
+    probe.probeErrors.push(cause instanceof Error ? cause.message : String(cause))
   } finally {
     // BrowserExecution closes the entire browser on abort. Do not start a
     // competing context or recording shutdown after disconnection.
-    const cancelled = execution.operation.signal.aborted
+    const cancelled = operation.signal.aborted
     if (recording && !cancelled) {
       try {
         await recording.page.screencast.stop()
         const { metadata } = await readProbeVideo({
           browser: input.browser,
           file: videoPath,
-          operation: execution.operation,
+          operation,
           offsetsMs: [],
         })
         probe.video = {
@@ -155,8 +176,8 @@ export async function runBrowserProbe(input: {
       probe.trace = ''
     } finally {
       try {
-        if (cancelled) await input.awaitCancellation()
-        else await context.close()
+        if (execution.operation.signal.aborted) await input.awaitCancellation()
+        else await closeContext()
       } catch (error) {
         probe.probeErrors.push(`Context cleanup: ${String(error)}`)
       }
