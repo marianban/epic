@@ -1,3 +1,4 @@
+import { refreshEpicReport } from './epic-report.ts'
 import { interruptedReview, resumeReviewMessage } from './final-verification-status.ts'
 import { inspectedCase } from './browser-case-review.ts'
 import { caseReportLines } from './browser-case-report.ts'
@@ -305,9 +306,10 @@ export async function finalizeReviewReport(
   )
   const file = await persistImmutableJsonArtifact(state, relative, report)
   const markdownPath = file.replace(/\.json$/, '.md')
+  const summary = await refreshEpicReport(state)
   await fs.writeFile(
     markdownPath,
-    reviewReportMarkdown(report, markdownPath),
+    reviewReportMarkdown(report, markdownPath) + '\n' + summary,
     { flag: 'wx' }
   )
   await appendEvent(

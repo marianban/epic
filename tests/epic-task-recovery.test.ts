@@ -371,6 +371,18 @@ test('task decomposition repairs an invalid check policy before persisting tasks
     assert.equal(calls.length, 1)
     assert.deepEqual(next.tasks?.[0]?.requiredChecks, [])
     const events = await loadEpicEvents(state)
+    const metrics = events.find(event => event.type === 'agent_finished')?.payload.submissionMetrics
+    assert.deepEqual(metrics, {
+      tool: 'submit_task_plan', attempts: 2, accepted: true, exhausted: false,
+      identical: 0, unchanged: 0, retryMs: 0, exampleRetries: 0, exampleRecoveries: 0,
+      errorCodes: { unavailable_check: 1 },
+    })
+    await decompositionServices.checks(next, 'final')
+    const report = await fs.readFile(path.join(root, '.pi', 'epics', 'runs', state.epicId, 'report.md'), 'utf8')
+    assert.match(report, /Latest final checks passed/)
+    assert.match(report, /task-planner .*submit_task_plan.*2 \| 1\/2 \(50%\).*1 \| 1.00 \| 0/)
+    assert.match(report, /unavailable_check.*× 1/)
+    assert.equal(calls.length, 1)
     assert.equal(
       events.filter((event) => event.type === 'task_decomposition_rejected')
         .length,
@@ -404,6 +416,9 @@ test('task decomposition repairs malformed submissions and escalates after its r
     )
     assert.equal(calls.length, 1)
     const events = await loadEpicEvents(state)
+    const report = await fs.readFile(path.join(root, '.pi', 'epics', 'runs', state.epicId, 'report.md'), 'utf8')
+    assert.match(report, /task-planner .*submit_task_plan.*0\/1 \(0%\).*3\/3 \(100%\).*2 \| — \| 1 \|/)
+    assert.match(report, /task-planner .*submit_task_plan.*\| 2 \| 0 \| — \| .*required.*× 3/)
     assert.equal(
       events.filter((e) => e.type === 'task_decomposition_rejected').length,
       3

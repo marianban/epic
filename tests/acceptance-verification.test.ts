@@ -221,6 +221,10 @@ test('task review Markdown stays separate from execution artifacts', async (t) =
   const artifacts = await fs.readdir(path.join(run, 'artifacts'))
   assert.ok(artifacts.some(file => file.endsWith('-command.json')))
   assert.ok(state.lastVerificationReportPath)
+  const epicReport = await fs.readFile(path.join(run, 'report.md'), 'utf8')
+  const review = await fs.readFile(state.lastVerificationReportPath.replace(/\.json$/, '.md'), 'utf8')
+  assert.match(epicReport, /## Epic submission statistics/)
+  assert.ok(review.includes(epicReport.slice(epicReport.indexOf('## Epic submission statistics'))))
 })
 
 test('successful acceptance remains report-bound across candidate changes', async (t) => {

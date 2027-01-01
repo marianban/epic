@@ -385,6 +385,8 @@ flowchart TD
 
 After approval, the extension validates the task changes and accepted report. A read-only Handoff Writer creates the [cumulative handoff](#cumulative-project-handoffs). The extension checks the changes and report again, then checkpoints the accepted changes and handoff in Git. Application changes during handoff generation require revalidation.
 
+The run folder’s `report.md` summarizes structured submissions by agent role and tool. The extension refreshes it at task review, after agent failures and after final checks. Each task’s Markdown review includes a snapshot. The summary uses counters from `agent_finished` events, so it covers only finished invocations with recorded submissions. It excludes ordinary tool calls, free checks and sessions with no submission. Retry time sums the gaps between a rejection and the start of the next completed submission in that invocation. Example recovery measures acceptance on the next attempt after a concrete field example. Templates and retries that never occurred are excluded.
+
 After the last checkpoint, **epic-wide verification** runs the repository checks, including checks deferred by individual tasks. This happens even when no task needed repairs. The epic completes only when these checks pass.
 
 ## Resume a run

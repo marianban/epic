@@ -1,3 +1,4 @@
+import type { SubmissionMeter } from './submission-metrics.ts'
 import {
   AcceptancePlanSession,
   type AcceptancePlanContext,
@@ -16,6 +17,7 @@ import {
 import type { ImplementerResult } from './types.ts'
 
 export interface SubmissionOptions {
+  submissionMeter?: SubmissionMeter
   submission?: SubmissionContext
   browserSmoke?: boolean
   reportableCommands?: string[]
@@ -37,7 +39,7 @@ export function submissionCollector(
   notify: AttemptListener | undefined
 ) {
   if (!options) return
-  const { submission, browserSmoke, acceptancePlan } = options
+  const { submission, browserSmoke, acceptancePlan, submissionMeter } = options
   if (
     [submission, browserSmoke, acceptancePlan].filter((v) => v !== undefined)
       .length > 1
@@ -50,7 +52,7 @@ export function submissionCollector(
         return session.terminal
       },
       observe(event: Record<string, unknown>) {
-        const attempt = session.observe(event)
+        const attempt = observeSubmission(session, event, submissionMeter)
         if (attempt) notify?.(attempt, session.attemptCount)
       },
       finish() {
@@ -64,31 +66,53 @@ export function submissionCollector(
   }
   if (browserSmoke !== undefined)
     return collect(
-      new SubmissionSession(implementationContract(browserSmoke, options.reportableCommands)),
+      new SubmissionSession(
+        implementationContract(browserSmoke, options.reportableCommands)
+      ),
       (implementation) => ({ implementation }),
-      notify
+      notify,
+      submissionMeter
     )
   if (submission)
     return collect(
       new SubmissionSession(resolveSubmission(submission)),
       (value) => ({ submission: { kind: submission.kind, value } }),
-      notify
+      notify,
+      submissionMeter
     )
 }
 function collect<T>(
   session: SubmissionSession<T>,
   output: (value: T) => SubmissionOutput,
-  notify: AttemptListener | undefined
+  notify: AttemptListener | undefined,
+  meter: SubmissionMeter | undefined
 ) {
   return {
     get terminal() {
       return session.terminal
     },
     observe(event: Record<string, unknown>) {
-      const attempt = session.observe(event)
+      const attempt = observeSubmission(session, event, meter)
       if (attempt) notify?.(attempt, session.submissions.length)
     },
     finish: () => session.finish(),
     snapshot: () => (session.value ? output(session.value) : {}),
   }
+}
+
+function observeSubmission(
+  session: Pick<SubmissionSession<unknown>, 'observe' | 'terminal'>,
+  event: Record<string, unknown>,
+  meter: SubmissionMeter | undefined
+) {
+  const attempt = session.observe(event)
+  if (
+    meter &&
+    typeof event.toolName === 'string' &&
+    event.toolName.startsWith('submit_')
+  ) {
+    if (event.type === 'tool_execution_start') meter.start()
+    if (attempt) meter.record(event.toolName, attempt, session.terminal)
+  }
+  return attempt
 }

@@ -43,6 +43,10 @@ async function atomicWrite(filePath: string, content: string): Promise<void> {
   await fs.rename(temporary, filePath)
 }
 
+export function writeEpicReport(state: EpicRunIdentity, markdown: string): Promise<void> {
+  return atomicWrite(path.join(runDirectory(state.repositoryRoot, state.epicId), 'report.md'), markdown)
+}
+
 async function atomicCreate(filePath: string, content: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true })
   const temporary = `${filePath}.${process.pid}.${randomUUID()}.tmp`

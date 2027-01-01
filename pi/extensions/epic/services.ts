@@ -1,3 +1,5 @@
+import { refreshEpicReport } from './epic-report.ts'
+import { SubmissionMeter } from './submission-metrics.ts'
 import { planContract, type PlannerResult } from './plan-submission.ts'
 import { renderPlan } from './plan-renderer.ts'
 import { scoutContract } from './scout-submission.ts'
@@ -380,6 +382,7 @@ export function createEpicServices(
       }
     )
     notify(`${role} started: ${action}.`)
+    const submissionMeter = new SubmissionMeter(clock)
     const runStartedAt = clock.nowMs()
     startAgentRun(
       invocationId,
@@ -410,6 +413,7 @@ export function createEpicServices(
           operation?.signal ?? ctx.signal
         )
         result = await dependencies.runAgentActor({
+          submissionMeter,
           submission,
           packageSkills,
           repositoryRoot: state.repositoryRoot,
@@ -463,9 +467,11 @@ export function createEpicServices(
             failureReason:
               failure instanceof Error ? failure.message : String(failure),
             ...telemetry,
+            ...submissionMeter.eventFields(),
             durationMs,
           }
         )
+        await refreshEpicReport(state)
         throw failure
       }
       if (result === undefined) {
@@ -489,9 +495,11 @@ export function createEpicServices(
               : { thinking: profile.thinking }),
             exitCode: 1,
             failureReason: error.message,
+            ...submissionMeter.eventFields(),
             durationMs,
           }
         )
+        await refreshEpicReport(state)
         throw error
       }
       await appendEvent(
@@ -515,9 +523,12 @@ export function createEpicServices(
             ? {}
             : { failureReason: result.failureReason }),
           ...(result.usage === undefined ? {} : { usage: result.usage }),
+          ...submissionMeter.eventFields(),
           durationMs,
         }
       )
+      if (result.exitCode !== 0 || result.acceptancePlan?.exhausted)
+        await refreshEpicReport(state)
       return result
     } finally {
       finishAgentRun(invocationId)
@@ -1165,6 +1176,7 @@ export function createEpicServices(
           introducedFindings: result.introducedFindings.length,
         }
       )
+      if (suite === 'final') await refreshEpicReport(next)
       notify(`${suite} checks ${result.passed ? 'passed' : 'failed'}.`)
       return { state: next, result }
     },
