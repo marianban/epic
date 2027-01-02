@@ -1620,12 +1620,12 @@ test('real browser: live canvas images, video frame extraction and explicit conc
       // Images and measured motion belong to the earlier single execution, still available by evidence ID.
       const conclusion = await conclude.execute('conclude', {
         obligationId: 'paddle', outcome: 'pass', basis: 'motion',
-        evidenceIds: [...probe.observations.map(o => o.id), ...recordedFrames.map(i => i.id)],
+        target: 'red rectangle in canvas at window.x',
         explanation: 'The real ArrowRight input moved x from 20 to 50, confirmed by the red paddle shifting right in the captured canvas.',
         temporalComparison: 'Before and after input on the same fresh page, x increased by 30 and the red paddle moved right.', limitations: [],
-        observations: [
-          ...probe.observations.map(o => ({ target: 'paddle', targetIdentity: 'red rectangle in canvas; window.x', evidenceId: o.id, property: 'x', value: `${o.value} canvas pixels` })),
-          ...recordedFrames.map((i, n) => ({ target: 'paddle', targetIdentity: 'red rectangle in canvas; window.x', evidenceId: i.id, property: 'x', value: `${n === 0 ? 20 : 50} canvas pixels` })),
+        findings: [
+          ...probe.observations.map(o => ({ ref: o.id, key: 'x', value: `${o.value} canvas pixels` })),
+          ...recordedFrames.map((i, n) => ({ ref: i.id, key: 'x', value: `${n === 0 ? 20 : 50} canvas pixels` })),
         ],
         selfCheck: { alternativeExplanation: 'A different canvas object could move.', counterEvidence: 'The red paddle and its state coordinate both move from 20 to 50.', wouldPassIfBroken: false, reasoning: 'A stationary paddle would contradict both state and images.' },
       } as never, operation.signal, undefined, ctx)

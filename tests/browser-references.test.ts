@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { BrowserReferences } from '../pi/extensions/epic/browser-references.ts'
 import { probeOutput } from '../pi/extensions/epic/browser-tool-output.ts'
 import type { BrowserProbe } from '../pi/extensions/epic/browser-evidence-types.ts'
-import type { BrowserJudgment } from '../pi/extensions/epic/browser-measurements.ts'
+import type { FindingJudgment } from '../pi/extensions/epic/browser-findings.ts'
 
 function fixture(): BrowserProbe {
   return {
@@ -41,7 +41,7 @@ function fixture(): BrowserProbe {
   }
 }
 
-function judgment(probeId: string, evidenceId: string): BrowserJudgment {
+function judgment(ref: string): FindingJudgment {
   return {
     obligationId: 'A',
     basis: 'visual',
@@ -54,25 +54,8 @@ function judgment(probeId: string, evidenceId: string): BrowserJudgment {
       wouldPassIfBroken: false,
       reasoning: 'Marker is present',
     },
-    evidenceIds: [evidenceId],
-    observations: [
-      {
-        evidenceId,
-        target: 'button',
-        targetIdentity: 'marker',
-        property: 'visible',
-        value: 'yes',
-      },
-    ],
-    caseResults: [
-      {
-        caseId: 'case-1',
-        outcome: 'pass',
-        evidence: [
-          { probeId, evidenceId, key: 'visibility', property: 'visible' },
-        ],
-      },
-    ],
+    target: 'button marked with a star',
+    findings: [{ ref, key: 'visibility', value: 'yes', caseIds: ['case-1'] }],
   }
 }
 
@@ -115,19 +98,16 @@ test('compact responses preserve coverage, image labels, observations and valida
     JSON.stringify({ details, content }),
     /private|[a-f0-9]{8}-|invocationId|startedAt|timestamp/
   )
-  const input = judgment(probeId, frame)
-  assert.deepEqual(
-    refs.conclusion(input),
-    judgment(probe.id, probe.images[0].id)
-  )
-  assert.equal(input.evidenceIds?.[0], frame)
+  const input = judgment(frame)
+  assert.deepEqual(refs.conclusion(input), judgment(probe.images[0].id))
+  assert.equal(input.findings[0].ref, frame)
   assert.equal(
     refs.feedback('Mismatch on ' + probe.id + ' ' + probe.images[0].id),
     'Mismatch on ' + probeId + ' ' + frame
   )
 })
 
-test('batch errors list available references once per kind and keep distinct issue paths', () => {
+test('batch errors list available references once and keep distinct issue paths', () => {
   const refs = new BrowserReferences()
   const probe = fixture()
   probe.observations = Array.from({ length: 100 }, (_, i) => ({
@@ -136,16 +116,8 @@ test('batch errors list available references once per kind and keep distinct iss
   }))
   const id = refs.register(probe)
   const stale = Array.from({ length: 50 }, (_, i) => 'stale-' + i)
-  const input = judgment('old-probe', stale[0])
-  input.evidenceIds = stale
-  const evidence = input.caseResults?.[0].evidence
-  assert.ok(evidence)
-  evidence.push({
-    probeId: 'another-probe',
-    evidenceId: stale[1],
-    key: 'visibility',
-    property: 'visible',
-  })
+  const input = judgment(stale[0])
+  input.findings = stale.map((ref) => judgment(ref).findings[0])
   assert.throws(
     () => refs.conclusion(input),
     (error) => {
@@ -155,18 +127,13 @@ test('batch errors list available references once per kind and keep distinct iss
       }
       assert.deepEqual(
         issues.map((issue) => issue.path),
-        [
-          ...stale.map((_, i) => `evidenceIds[${i}]`),
-          'caseResults[0].evidence[0].probeId',
-          'caseResults[0].evidence[1].probeId',
-        ]
+        stale.map((_, i) => `findings[${i}].ref`)
       )
       const lists = issues.filter((issue) =>
         issue.message.includes('Available:')
       )
-      assert.equal(lists.length, 2)
+      assert.equal(lists.length, 1)
       assert.ok(lists[0].message.includes(id + '.m100'))
-      assert.ok(lists[1].message.endsWith('Available: ' + id + '.'))
       return true
     }
   )
@@ -180,21 +147,21 @@ test('references are scoped to the current obligation and invocation and require
   assert.throws(() => refs.probeId('B', id), /UNKNOWN_PROBE/)
   assert.throws(() => refs.probeId('A', id + '.img1'), /UNKNOWN_PROBE/)
   assert.throws(
-    () => refs.conclusion(judgment(id, probe.images[0].id)),
+    () => refs.conclusion(judgment(probe.images[0].id)),
     /INVALID_REFERENCE/
   )
-  assert.throws(() => refs.conclusion(judgment(id, id)), /INVALID_REFERENCE/)
+  assert.throws(() => refs.conclusion(judgment(id)), /INVALID_REFERENCE/)
   assert.throws(
-    () => refs.conclusion({ ...judgment(id, id + '.m1'), obligationId: 'B' }),
+    () => refs.conclusion({ ...judgment(id + '.m1'), obligationId: 'B' }),
     /INVALID_REFERENCE/
   )
   assert.throws(
-    () => refs.conclusion(judgment(id, id + '.img99')),
+    () => refs.conclusion(judgment(id + '.img99')),
     (error) => {
       assert.ok(error instanceof Error)
       const { issues } = JSON.parse(error.message)
       assert.equal(issues.length, 1)
-      assert.equal(issues[0].path, 'evidenceIds[0]')
+      assert.equal(issues[0].path, 'findings[0].ref')
       assert.ok(issues[0].message.includes(id + '.img1'))
       return true
     }
@@ -207,7 +174,7 @@ test('references are scoped to the current obligation and invocation and require
   const fresh = new BrowserReferences()
   fresh.register(next)
   assert.throws(
-    () => fresh.conclusion(judgment(id, id + '.img1')),
+    () => fresh.conclusion(judgment(id + '.img1')),
     /INVALID_REFERENCE/
   )
 })

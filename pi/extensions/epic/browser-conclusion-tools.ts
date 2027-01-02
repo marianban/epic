@@ -1,3 +1,4 @@
+import { findingsSchema } from './browser-findings.ts'
 const suspectedFailureSchema = {
   type: 'object',
   properties: {
@@ -19,7 +20,7 @@ export const conclusionTools = [false, true].map((explicit) => ({
     : 'Conclude browser verification',
   description:
     (explicit
-      ? 'Only for images, unnamed measurements or ambiguous evidence. Supply basis, evidenceIds and structured observations for each citation. Copy the short probeId and evidence IDs from the tool output. Map each structured case to its evidence. '
+      ? 'Only for images, unnamed measurements or ambiguous evidence. Supply basis and findings. Describe the distinguishing target once or per finding. Each finding cites one image or observation by short ref, key and observed value. Use each ref and key once per target. Set property when the measured property differs from the key, keeping it consistent across timed samples. Use approved keys and list caseIds for multi-case plans. Set caseIds to [] for context that counts toward no case. Use one finding per timed sample. The runtime binds probes and case evidence. '
       : 'Default for named measurements. Submit your judgment only. The runtime cites every named sample and binds it to its case. For visual or ambiguous evidence use browser_conclude_explicit. ') +
     judgmentInstructions,
   parameters: {
@@ -37,28 +38,8 @@ export const conclusionTools = [false, true].map((explicit) => ({
       explanation: { type: 'string' },
       ...(explicit
         ? {
-            evidenceIds: { type: 'array', items: { type: 'string' } },
-            observations: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  target: { type: 'string' },
-                  targetIdentity: { type: 'string' },
-                  evidenceId: { type: 'string' },
-                  property: { type: 'string' },
-                  value: { type: 'string' },
-                },
-                required: [
-                  'target',
-                  'targetIdentity',
-                  'evidenceId',
-                  'property',
-                  'value',
-                ],
-                additionalProperties: false,
-              },
-            },
+            target: { type: 'string', pattern: '\\S' },
+            findings: findingsSchema,
           }
         : {}),
       caseResults: {
@@ -73,26 +54,8 @@ export const conclusionTools = [false, true].map((explicit) => ({
             },
             gap: { type: 'string' },
             suspectedFailure: suspectedFailureSchema,
-            ...(explicit
-              ? {
-                  evidence: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        key: { type: 'string' },
-                        probeId: { type: 'string' },
-                        evidenceId: { type: 'string' },
-                        property: { type: 'string' },
-                      },
-                      required: ['key', 'probeId', 'evidenceId', 'property'],
-                      additionalProperties: false,
-                    },
-                  },
-                }
-              : {}),
           },
-          required: ['caseId', 'outcome', ...(explicit ? ['evidence'] : [])],
+          required: ['caseId', 'outcome'],
           additionalProperties: false,
         },
       },
@@ -129,7 +92,7 @@ export const conclusionTools = [false, true].map((explicit) => ({
       'explanation',
       'selfCheck',
       'limitations',
-      ...(explicit ? ['basis', 'evidenceIds', 'observations'] : []),
+      ...(explicit ? ['basis', 'findings'] : []),
     ],
     additionalProperties: false,
   },

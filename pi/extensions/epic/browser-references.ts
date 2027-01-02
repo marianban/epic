@@ -1,5 +1,5 @@
 import type { BrowserProbe } from './browser-evidence-types.ts'
-import type { BrowserJudgment } from './browser-measurements.ts'
+import type { FindingJudgment } from './browser-findings.ts'
 import type { BrowserValidationIssue } from './browser-validation.ts'
 
 interface Entry {
@@ -110,25 +110,19 @@ export class BrowserReferences {
     return id
   }
 
-  conclusion(input: BrowserJudgment) {
+  conclusion(input: FindingJudgment): FindingJudgment {
     const issues = new Map<string, BrowserValidationIssue>()
-    const resolve = (ref: string, path: string, probe = false) =>
-      this.resolve(input.obligationId, ref, probe, path, issues)
-    const result = structuredClone(input)
-    result.evidenceIds = result.evidenceIds?.map((ref, i) =>
-      resolve(ref, `evidenceIds[${i}]`)
-    )
-    result.observations?.forEach((o, i) => {
-      o.evidenceId = resolve(o.evidenceId, `observations[${i}].evidenceId`)
-    })
-    result.caseResults?.forEach((item, i) =>
-      item.evidence?.forEach((e, j) => {
-        const path = `caseResults[${i}].evidence[${j}]`
-        e.probeId = resolve(e.probeId, path + '.probeId', true)
-        e.evidenceId = resolve(e.evidenceId, path + '.evidenceId')
-      })
-    )
+    const findings = input.findings.map((item, index) => ({
+      ...item,
+      ref: this.resolve(
+        input.obligationId,
+        item.ref,
+        false,
+        `findings[${index}].ref`,
+        issues
+      ),
+    }))
     this.check(input.obligationId, issues)
-    return result
+    return { ...input, findings }
   }
 }

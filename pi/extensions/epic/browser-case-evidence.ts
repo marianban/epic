@@ -29,6 +29,16 @@ export function hasMeasurement(probe: BrowserProbe, evidenceId: string) {
   )
 }
 
+export function caseObservations(
+  observations: BrowserConclusion['observations'],
+  ref: BrowserCaseResult['evidence'][number]
+) {
+  return observations.filter(
+    (o) => o?.evidenceId === ref.evidenceId &&
+      (ref.targetIdentity === undefined || o.targetIdentity === ref.targetIdentity)
+  )
+}
+
 function validateCase(
   result: BrowserCaseResult,
   keys: string[],
@@ -99,8 +109,7 @@ function validateCase(
         field + '.evidenceId',
         `${label}: include ${ref.evidenceId} in evidenceIds.`
       )
-    const properties = (conclusion.observations ?? [])
-      .filter((o) => o?.evidenceId === ref.evidenceId)
+    const properties = caseObservations(conclusion.observations ?? [], ref)
       .map((o) => o.property)
     if (properties.filter((property) => property === ref.property).length !== 1)
       issues.add(

@@ -1,3 +1,4 @@
+import { caseObservations } from './browser-case-evidence.ts'
 import { inspectedCase } from './browser-case-review.ts'
 import type {
   AcceptanceEvidence,
@@ -25,8 +26,8 @@ export function caseReportLines(
     return [
       `    - Case ${item.id} (${item.input}) — ${status ?? 'inconclusive'}. Expected: ${evidence.expected}`,
       ...(result?.evidence.map((ref) => {
-        const observation = evidence.conclusion?.observations.find(
-          (o) => o.evidenceId === ref.evidenceId && o.property === ref.property
+        const observation = caseObservations(evidence.conclusion?.observations ?? [], ref).find(
+          (o) => o.property === ref.property
         )
         return `      - ${ref.key}: ${observation?.targetIdentity}, ${ref.property} = ${observation?.value} (probe ${ref.probeId}, evidence ${ref.evidenceId}).`
       }) ?? []),

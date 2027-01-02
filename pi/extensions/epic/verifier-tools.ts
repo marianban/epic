@@ -1,6 +1,6 @@
 import { BrowserReferences } from './browser-references.ts'
 import { probeOutput } from './browser-tool-output.ts'
-import type { BrowserJudgment } from './browser-measurements.ts'
+import type { FindingJudgment } from './browser-findings.ts'
 import type { AcceptanceEvidence } from './verification-types.ts'
 import type { BrowserProbeResponse } from './browser-evidence-types.ts'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
@@ -105,17 +105,18 @@ export default function verifierTools(pi: ExtensionAPI): void {
       async execute(_id, parameters, signal, _update, ctx) {
         checkVision(ctx.model)
         const manual = tool.name === 'browser_conclude_explicit'
-        const hasIds = 'evidenceIds' in parameters
-        const hasObservations = 'observations' in parameters
-        if (manual && (!hasIds || !hasObservations || !parameters.basis))
-          throw new Error('Explicit citations require evidenceIds, observations and basis.')
-        if (!manual && (hasIds || hasObservations || parameters.basis === 'visual'))
-          throw new Error('Use browser_conclude_explicit for manual citations or visual evidence.')
+        if ('evidenceIds' in parameters || 'observations' in parameters ||
+          parameters.caseResults?.some(item => 'evidence' in item))
+          throw new Error('Use browser_conclude_explicit with findings. Omit manual citation lists and case evidence.')
+        if (manual && (!Array.isArray(parameters.findings) || !parameters.basis))
+          throw new Error('Explicit citations require findings and basis.')
+        if (!manual && ('findings' in parameters || 'target' in parameters || parameters.basis === 'visual'))
+          throw new Error('Use browser_conclude_explicit for findings or visual evidence.')
         const result = await request(
           new URL('/conclude', url).href,
           {
             obligationId: parameters.obligationId,
-            conclusion: manual ? refs.conclusion(parameters as unknown as BrowserJudgment) : parameters,
+            conclusion: manual ? refs.conclusion(parameters as unknown as FindingJudgment) : parameters,
           },
           signal
         ) as AcceptanceEvidence

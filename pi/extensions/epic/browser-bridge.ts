@@ -1,3 +1,4 @@
+import type { FindingJudgment } from './browser-findings.ts'
 import { BrowserValidationError } from './browser-validation.ts'
 import { currentBrowserProbes, collectMeasurements, type BrowserJudgment } from './browser-measurements.ts'
 import { browserActionOperation } from './browser-action.ts'
@@ -67,7 +68,7 @@ export async function openBrowserBridge(
       const input = JSON.parse(body) as {
         obligationId: string
         steps: BrowserStep[]
-        conclusion?: BrowserJudgment
+        conclusion?: BrowserJudgment | FindingJudgment
         probeId?: string
         offsetsMs?: unknown
       }

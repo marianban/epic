@@ -1,3 +1,4 @@
+import { caseReportLines } from '../pi/extensions/epic/browser-case-report.ts'
 import { BrowserValidationError } from '../pi/extensions/epic/browser-validation.ts'
 import { collectMeasurements, validateMeasurement } from '../pi/extensions/epic/browser-measurements.ts'
 import assert from 'node:assert/strict'
@@ -14,7 +15,7 @@ import type {
   BrowserConclusion,
   BrowserProbe,
 } from '../pi/extensions/epic/browser-evidence-types.ts'
-import type { VerificationObligation } from '../pi/extensions/epic/verification-types.ts'
+import type { VerificationCycle, VerificationObligation } from '../pi/extensions/epic/verification-types.ts'
 import verifierTools from '../pi/extensions/epic/verifier-tools.ts'
 import type {
   ExtensionAPI,
@@ -412,7 +413,9 @@ test('all browser tools are sequential and reject unknown/text-only models befor
     )
     const automatic = tools[2], explicit = tools[3]
     assert.doesNotMatch(JSON.stringify(automatic.parameters), /evidenceId|observations":|probeId|"evidence"/)
-    assert.match(JSON.stringify(explicit.parameters), /evidenceIds/)
+    assert.doesNotMatch(JSON.stringify(explicit.parameters), /evidenceId|observations":|probeId|"evidence"|targetIdentity/)
+    assert.match(JSON.stringify(explicit.parameters), /"findings"/)
+    assert.doesNotMatch(JSON.stringify(automatic.parameters), /"findings"/)
     const ctx = { model: { input: ['image'] } } as never
     await assert.rejects(automatic.execute('call', { evidenceIds: [] } as never, undefined, undefined, ctx), /browser_conclude_explicit/)
     await assert.rejects(explicit.execute('call', {} as never, undefined, undefined, ctx), /Explicit citations require/)
@@ -839,4 +842,144 @@ test('automatic conclusions collect measurement and viewport gaps alongside judg
       ['viewportBounds.viewports[0]', 'viewportBounds.viewports[1]'])
     return true
   })
+})
+
+test('explicit findings bind shared samples once and persist the full review record', async t => {
+  const { options, probe, root, conclusion } = await fixture(t)
+  const { obligation } = options
+  obligation.specification = {
+    target: 'Paddle', setup: 'Ready', procedure: ['Track position'], evidence: ['x', 'visible'],
+    cases: [{ id: 'move', input: 'Right' }, { id: 'end', input: 'Check limit' }],
+  }
+  probe.artifact = path.join(root, 'movement-probe.json')
+  await fs.writeFile(probe.artifact, JSON.stringify(probe))
+  const judgment = {
+    obligationId: obligation.id, outcome: 'pass' as const, basis: 'motion' as const,
+    explanation: conclusion.explanation, selfCheck: conclusion.selfCheck,
+    temporalComparison: conclusion.temporalComparison, limitations: [],
+    target: 'paddle at window.paddle',
+    findings: [
+      { ref: 'before', key: 'x', value: '40 CSS pixels', caseIds: ['move'] },
+      { ref: 'after', key: 'x', value: '80 CSS pixels', caseIds: ['move', 'end'] },
+      { ref: 'after', key: 'visible', value: 'yes', caseIds: ['move', 'end'] },
+    ],
+  }
+  const submit = (updates: Partial<typeof judgment>) =>
+    concludeBrowserProbe({ ...options, conclusion: { ...judgment, ...updates } })
+  await assert.rejects(submit({ target: '' }), /Describe the target/)
+  await assert.rejects(submit({ findings: judgment.findings.slice(0, 2) }), /lacks required evidence: visible/)
+  await assert.rejects(submit({ findings: [...judgment.findings, judgment.findings[0]] }), /each ref and key once/)
+  await assert.rejects(submit({ findings: judgment.findings.map(item => ({ ...item, caseIds: ['foreign'] })) }), /Choose cases/)
+  await assert.rejects(submit({ findings: judgment.findings.map(item => ({ ...item, key: 'wrong' })) }), /approved key/)
+  await assert.rejects(submit({ findings: judgment.findings.map(item => ({ ...item, target: item.ref })) }), /same target identity/)
+  await assert.rejects(submit({ selfCheck: { ...judgment.selfCheck, wouldPassIfBroken: true } }), /broken/)
+  assert.ok(!(await fs.readdir(root)).some(name => name.endsWith('-conclusion.json')))
+  const context = { ref: 'before', key: 'initial bounds', value: 'inside viewport', caseIds: [] }
+  await assert.rejects(submit({ findings: [...judgment.findings.slice(0, 2), { ...context, key: 'visible' }] }), /lacks required evidence: visible/)
+  const result = await submit({ findings: [...judgment.findings, context] })
+  const saved = result.conclusion
+  assert.ok(saved)
+  assert.ok(!('findings' in saved) && !('target' in saved))
+  assert.deepEqual(saved.evidenceIds, ['before', 'after'])
+  assert.equal(saved.observations.length, 4)
+  assert.equal(saved.observations[3].property, context.key)
+  assert.equal(saved.observations[0].targetIdentity, judgment.target)
+  assert.deepEqual(saved.caseResults?.map(c => c.evidence.length), [3, 2])
+  assert.deepEqual(saved.caseResults?.[1].evidence[0], {
+    key: 'x', property: 'x', probeId: probe.id, evidenceId: 'after', targetIdentity: judgment.target,
+  })
+  const plan = { version: 1, criterionVersion: 1, criteria: [{ id: 'AC1', text: obligation.expected }], obligations: [obligation] }
+  assert.deepEqual((await validateAcceptanceEvidence([result], plan, 'cycle', 1, root)).problems, [])
+})
+
+test('explicit findings preserve case outcomes and keep the original case when sharing measurements', async t => {
+  const { options, probe, root, conclusion } = await fixture(t)
+  const { obligation } = options
+  obligation.specification = {
+    target: 'Paddle', setup: 'Ready', procedure: ['Track position'], evidence: ['x'],
+    cases: [{ id: 'left', input: 'Left' }, { id: 'right', input: 'Right' }],
+  }
+  probe.steps[0] = { action: 'observe', expression: 'window.paddle.x',
+    measurement: { caseId: 'left', target: 'paddle', targetIdentity: 'window.paddle', keys: ['x'] } }
+  probe.artifact = path.join(root, 'movement-probe.json')
+  await fs.writeFile(probe.artifact, JSON.stringify(probe))
+  const finding = { ref: 'before', key: 'x', value: '40 CSS pixels', target: 'window.paddle' }
+  const judgment = {
+    obligationId: obligation.id, outcome: 'inconclusive' as const, gap: 'inconclusive' as const,
+    basis: 'observations' as const, explanation: 'Right was not observed.', selfCheck: conclusion.selfCheck,
+    limitations: ['Right unavailable'], findings: [finding],
+    caseResults: [
+      { caseId: 'left', outcome: 'pass' as const },
+      { caseId: 'right', outcome: 'inconclusive' as const, gap: 'No sample' },
+    ],
+  }
+  await assert.rejects(concludeBrowserProbe({ ...options, conclusion: {
+    ...judgment, findings: [{ ...finding, caseIds: ['right'] }],
+  } }), /belongs to left/)
+  await assert.rejects(concludeBrowserProbe({ ...options, conclusion: {
+    ...judgment, findings: [{ ...finding, ref: 'after' }],
+  } }), /List the cases/)
+  await assert.rejects(concludeBrowserProbe({ ...options, conclusion: {
+    ...judgment, caseResults: undefined,
+  } }), /Supply caseResults/)
+  const shared = await concludeBrowserProbe({ ...options, conclusion: {
+    ...judgment, findings: [{ ...finding, caseIds: ['left', 'right'] }],
+  } })
+  assert.deepEqual(shared.conclusion?.caseResults?.map(c => c.evidence[0].evidenceId), ['before', 'before'])
+  const result = await concludeBrowserProbe({ ...options, conclusion: judgment })
+  assert.deepEqual(result.conclusion?.caseResults?.map(c => [c.outcome, c.evidence.length]),
+    [['pass', 1], ['inconclusive', 0]])
+})
+
+test('explicit motion preserves one measured property across distinct approved keys', async t => {
+  const { options, conclusion } = await fixture(t)
+  options.obligation.specification = {
+    target: 'Paddle', setup: 'Ready', procedure: ['Move right'], evidence: ['initialX', 'finalX'],
+    cases: [{ id: 'move', input: 'Right' }],
+  }
+  const judgment = {
+    obligationId: options.obligation.id, outcome: 'pass' as const, basis: 'motion' as const,
+    explanation: conclusion.explanation, temporalComparison: conclusion.temporalComparison,
+    selfCheck: conclusion.selfCheck, limitations: [], target: 'window.paddle',
+    findings: [
+      { ref: 'before', key: 'initialX', property: 'x', value: '40 px' },
+      { ref: 'after', key: 'finalX', property: 'x', value: '80 px' },
+    ],
+  }
+  const result = await concludeBrowserProbe({ ...options, conclusion: judgment })
+  assert.deepEqual(result.conclusion?.observations.map(o => o.property), ['x', 'x'])
+  assert.deepEqual(result.conclusion?.caseResults?.[0].evidence.map(e => [e.key, e.property]),
+    [['initialX', 'x'], ['finalX', 'x']])
+  judgment.findings[1].property = 'y'
+  await assert.rejects(concludeBrowserProbe({ ...options, conclusion: judgment }), /same target identity/)
+})
+
+test('one image can support distinct targets with the same case evidence key', async t => {
+  const { options, root, probe, conclusion } = await fixture(t)
+  const { obligation } = options
+  obligation.specification = {
+    target: 'Buttons', setup: 'Ready', procedure: ['Check visibility'], evidence: ['visible'],
+    cases: [{ id: 'start', input: 'Start shown' }, { id: 'stop', input: 'Stop hidden' }],
+  }
+  const imagePath = path.join(root, 'buttons.png')
+  probe.artifact = path.join(root, 'buttons-probe.json')
+  await fs.writeFile(imagePath, 'fixture pixels')
+  probe.images = [{ id: 'screen', width: 320, height: 200, timestamp: 25, path: imagePath }]
+  await fs.writeFile(probe.artifact, JSON.stringify(probe))
+  const judgment = {
+    obligationId: obligation.id, outcome: 'pass' as const, basis: 'visual' as const,
+    explanation: 'Only Start is shown.', selfCheck: conclusion.selfCheck, limitations: [], target: '#start',
+    findings: [
+      { ref: 'screen', key: 'visible', value: 'yes', caseIds: ['start'] },
+      { ref: 'screen', key: 'visible', value: 'no', caseIds: ['stop'], target: '#stop' },
+    ],
+  }
+  const result = await concludeBrowserProbe({ ...options, conclusion: judgment })
+  const plan = { version: 1, criterionVersion: 1, criteria: [{ id: 'AC1', text: obligation.expected }], obligations: [obligation] }
+  assert.deepEqual((await validateAcceptanceEvidence([result], plan, 'cycle', 1, root)).problems, [])
+  assert.deepEqual(result.conclusion?.evidenceIds, ['screen'])
+  const lines = caseReportLines({ plan, evidenceReviews: [] } as unknown as VerificationCycle, result)
+  assert.match(lines.join('\n'), /Case start.*#start, visible = yes.*Case stop.*#stop, visible = no/s)
+  judgment.findings[1].target = '#start'
+  await assert.rejects(concludeBrowserProbe({ ...options, conclusion: judgment }), /once per target/)
 })

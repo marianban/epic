@@ -1,3 +1,4 @@
+import { assembleFindings, type FindingJudgment } from './browser-findings.ts'
 import { currentBrowserProbes, type BrowserJudgment } from './browser-measurements.ts'
 import { caseProbeDigest } from './browser-case-artifacts.ts'
 import * as fs from 'node:fs/promises'
@@ -14,7 +15,7 @@ import type {
 } from './browser-evidence-types.ts'
 
 export async function concludeBrowserProbe(input: {
-  conclusion: BrowserJudgment
+  conclusion: BrowserJudgment | FindingJudgment
   obligation: VerificationObligation
   probes: BrowserProbe[]
   invocationId: string
@@ -24,8 +25,11 @@ export async function concludeBrowserProbe(input: {
   nowMs(): number
 }): Promise<AcceptanceEvidence> {
   const current = currentBrowserProbes(input.probes, input.obligation, input)
+  const judgment = 'findings' in input.conclusion
+    ? assembleFindings(input.conclusion, input.obligation, current)
+    : input.conclusion
   const { c, cited, ids } = validateBrowserConclusion(
-    input.conclusion, input.obligation, current, input.probes, input.identity
+    judgment, input.obligation, current, input.probes, input.identity
   )
   const conclusion = {
     ...c,

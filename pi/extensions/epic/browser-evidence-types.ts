@@ -87,7 +87,13 @@ export interface BrowserCaseResult {
   outcome: EvidenceOutcome
   gap?: string
   suspectedFailure?: SuspectedFailure
-  evidence: { key: string; probeId: string; evidenceId: string; property: string }[]
+  evidence: {
+    key: string
+    probeId: string
+    evidenceId: string
+    property: string
+    targetIdentity?: string
+  }[]
 }
 
 export interface BrowserConclusion {
