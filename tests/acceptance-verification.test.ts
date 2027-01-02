@@ -62,7 +62,7 @@ import { createActor } from 'xstate'
 import { createEpicMachine } from '../pi/extensions/epic/machines/epic-machine.ts'
 import { createEpicRuntime } from '../pi/extensions/epic/runtime.ts'
 import type { EpicServices } from '../pi/extensions/epic/services.ts'
-import { loadActiveEpic, persistEpicTasks } from '../pi/extensions/epic/persistence.ts'
+import { appendEvent, loadActiveEpic, persistEpicTasks } from '../pi/extensions/epic/persistence.ts'
 import { constructReviewReport, reviewReportMarkdown } from '../pi/extensions/epic/verification-report.ts'
 import { latestTaskRepairRequest } from '../pi/extensions/epic/task-repair-request.ts'
 import { currentVerificationProblems } from '../pi/extensions/epic/verification-problems.ts'
@@ -208,6 +208,10 @@ test('task review Markdown stays separate from execution artifacts', async (t) =
   const taskFile = path.join(run, 'tasks', 'task-001.md')
   await fs.appendFile(taskFile, 'R: Keep this human review instruction.\n')
   const markdown = await fs.readFile(taskFile, 'utf8')
+  await appendEvent(f.state, 'verifying_acceptance', realClock.now(), 'agent_finished', {
+    role: 'verifier',
+    browserToolMetrics: [{ tool: 'browser_verify', inputBytes: 120, responseBytes: 240, codes: [] }],
+  })
   const state = await runTaskVerification(
     f.state,
     new AbortController().signal,
@@ -224,6 +228,8 @@ test('task review Markdown stays separate from execution artifacts', async (t) =
   const epicReport = await fs.readFile(path.join(run, 'report.md'), 'utf8')
   const review = await fs.readFile(state.lastVerificationReportPath.replace(/\.json$/, '.md'), 'utf8')
   assert.match(epicReport, /## Epic submission statistics/)
+  assert.match(epicReport, /## Browser tool reliability/)
+  assert.match(epicReport, /`browser_verify` \| 1 \| 0\/1/)
   assert.ok(review.includes(epicReport.slice(epicReport.indexOf('## Epic submission statistics'))))
 })
 

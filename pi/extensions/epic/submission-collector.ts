@@ -1,3 +1,4 @@
+import type { BrowserToolMeter } from './browser-tool-metrics.ts'
 import type { SubmissionMeter } from './submission-metrics.ts'
 import {
   AcceptancePlanSession,
@@ -17,6 +18,7 @@ import {
 import type { ImplementerResult } from './types.ts'
 
 export interface SubmissionOptions {
+  browserMeter?: BrowserToolMeter
   submissionMeter?: SubmissionMeter
   submission?: SubmissionContext
   browserSmoke?: boolean

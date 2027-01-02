@@ -1,3 +1,4 @@
+import { rate, duration } from './metric-format.ts'
 import { submissionMetricsValidator } from './submission-metrics.ts'
 import type { EpicEvent } from './types.ts'
 
@@ -57,18 +58,6 @@ export function submissionStats(events: readonly EpicEvent[]) {
       a.role.localeCompare(b.role) ||
       a.tool.localeCompare(b.tool)
   )
-}
-
-function rate(n: number, total: number) {
-  return total ? `${n}/${total} (${Math.round((100 * n) / total)}%)` : '—'
-}
-
-function duration(ms: number) {
-  if (ms < 1000) return Math.round(ms) + ' ms'
-  const seconds = Math.round(ms / 1000)
-  return seconds < 60
-    ? seconds + 's'
-    : Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
 }
 
 export function submissionReport(events: readonly EpicEvent[]) {

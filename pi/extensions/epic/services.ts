@@ -1,4 +1,5 @@
 import { refreshEpicReport } from './epic-report.ts'
+import { BrowserToolMeter } from './browser-tool-metrics.ts'
 import { SubmissionMeter } from './submission-metrics.ts'
 import { planContract, type PlannerResult } from './plan-submission.ts'
 import { renderPlan } from './plan-renderer.ts'
@@ -383,6 +384,8 @@ export function createEpicServices(
     )
     notify(`${role} started: ${action}.`)
     const submissionMeter = new SubmissionMeter(clock)
+    const browserMeter = role === 'verifier' ? new BrowserToolMeter(clock) : undefined
+    const toolMetrics = () => ({ ...submissionMeter.eventFields(), ...browserMeter?.eventFields() })
     const runStartedAt = clock.nowMs()
     startAgentRun(
       invocationId,
@@ -414,6 +417,7 @@ export function createEpicServices(
         )
         result = await dependencies.runAgentActor({
           submissionMeter,
+          browserMeter,
           submission,
           packageSkills,
           repositoryRoot: state.repositoryRoot,
@@ -467,7 +471,7 @@ export function createEpicServices(
             failureReason:
               failure instanceof Error ? failure.message : String(failure),
             ...telemetry,
-            ...submissionMeter.eventFields(),
+            ...toolMetrics(),
             durationMs,
           }
         )
@@ -495,7 +499,7 @@ export function createEpicServices(
               : { thinking: profile.thinking }),
             exitCode: 1,
             failureReason: error.message,
-            ...submissionMeter.eventFields(),
+            ...toolMetrics(),
             durationMs,
           }
         )
@@ -523,7 +527,7 @@ export function createEpicServices(
             ? {}
             : { failureReason: result.failureReason }),
           ...(result.usage === undefined ? {} : { usage: result.usage }),
-          ...submissionMeter.eventFields(),
+          ...toolMetrics(),
           durationMs,
         }
       )

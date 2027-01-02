@@ -158,8 +158,10 @@ function protocolFailureReason(
  * A filtered diagnostic stream is persisted by createAgentRunStdoutLog.
  */
 export class AgentOutputCollector {
+  private readonly browserMeter: SubmissionOptions['browserMeter']
   private readonly submissions: ReturnType<typeof submissionCollector>
   constructor(options?: SubmissionOptions, onSubmission?: AttemptListener) {
+    this.browserMeter = options?.browserMeter
     this.submissions = submissionCollector(options, onSubmission)
   }
   private readonly decoder = new StringDecoder('utf8')
@@ -234,6 +236,7 @@ export class AgentOutputCollector {
     // produces only tool calls and has no assistant text to clear it below.
     if (event.type === 'auto_retry_end' && event.success === true)
       this.failureReason = undefined
+    this.browserMeter?.observe(event)
     this.submissions?.observe(event)
 
     // The local submission tool aborts after acceptance or exhaustion to stop
