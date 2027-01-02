@@ -338,6 +338,9 @@ async function fixture(
 test('planner contract includes valid draft edits and browser action examples', () => {
   const prompt = scenarioPlanningPrompt(criteria)
   assert.ok(prompt.includes(executionInstructions))
+  assert.match(prompt, /Never invent tolerances, thresholds, timing constraints/)
+  assert.match(prompt, /unsupported assumption, choose another way/)
+  assert.match(prompt, /Leave probe details.*to the verifier/)
   assert.match(prompt, /validate_verification_checks/)
   assert.match(prompt, /fs.readFile requires a callback/)
   assert.match(prompt, /inspect must return literal true/)

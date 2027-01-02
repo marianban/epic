@@ -318,6 +318,9 @@ test('step-free centering uses viewport CSS bounds through probe and conclusion'
   }
   const prompt = browserVerificationPrompt(plan, [])
   assert.ok(prompt.includes(JSON.stringify(plan)))
+  assert.match(prompt, /Never invent tolerances or change the pass rule/)
+  assert.match(prompt, /measurement error, try a more reliable probe/)
+  assert.match(prompt, /no observed contradiction, report inconclusive/)
   assert.match(prompt, /each case use named measurements by default/)
   assert.match(prompt, /runtime cites every named sample/)
   assert.match(prompt, /ambiguous keys.*use browser_conclude_explicit/)
