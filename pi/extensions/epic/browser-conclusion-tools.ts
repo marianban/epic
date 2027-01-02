@@ -19,7 +19,7 @@ export const conclusionTools = [false, true].map((explicit) => ({
     : 'Conclude browser verification',
   description:
     (explicit
-      ? 'Only for images, unnamed measurements or ambiguous evidence. Supply basis, evidenceIds and structured observations for each citation. Map each structured case to its evidence. '
+      ? 'Only for images, unnamed measurements or ambiguous evidence. Supply basis, evidenceIds and structured observations for each citation. Copy the short probeId and evidence IDs from the tool output. Map each structured case to its evidence. '
       : 'Default for named measurements. Submit your judgment only. The runtime cites every named sample and binds it to its case. For visual or ambiguous evidence use browser_conclude_explicit. ') +
     judgmentInstructions,
   parameters: {

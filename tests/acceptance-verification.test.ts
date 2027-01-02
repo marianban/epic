@@ -52,6 +52,7 @@ import {
 } from '../pi/extensions/epic/verification-decisions.ts'
 import { BrowserExecution } from '../pi/extensions/epic/browser-execution.ts'
 import { openBrowserBridge } from '../pi/extensions/epic/browser-bridge.ts'
+import type { probeOutput } from '../pi/extensions/epic/browser-tool-output.ts'
 import type { BrowserProbe, BrowserProbeResponse } from '../pi/extensions/epic/browser-evidence-types.ts'
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent'
 import { resolveEpicConfiguration } from '../pi/extensions/epic/configuration.ts'
@@ -1478,7 +1479,9 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
           measurement: { target: 'counter', targetIdentity: '#count', keys: ['count'] },
         }],
       } as never, operation.signal, undefined, ctx)
-      const probe = result.details as BrowserProbe
+      const probe = result.details as ReturnType<typeof probeOutput>['details']
+      assert.ok(probe.observations)
+      assert.doesNotMatch(JSON.stringify(result.details), /invocationId|identity|artifact|trace|"steps"|\.webm/)
       await assert.rejects(conclude.execute('invalid', {
         obligationId: 'counter', outcome: 'pass', explanation: '', limitations: [],
         selfCheck: { alternativeExplanation: '', counterEvidence: '', reasoning: '', wouldPassIfBroken: true },
@@ -1495,10 +1498,8 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
         explanation: 'Click increments count to 1 on a fresh page.', limitations: [],
         selfCheck: { alternativeExplanation: 'Count may start at 1.', counterEvidence: 'Fresh page initializes to 0 before the real click.', wouldPassIfBroken: false, reasoning: 'A broken click would leave count at 0.' },
       } as never, operation.signal, undefined, ctx)
-      const saved = (conclusion.details as AcceptanceEvidence).conclusion
-      assert.deepEqual(saved?.evidenceIds, [probe.observations.at(-1)?.id])
-      assert.equal(saved?.observations[0].value, '1')
-      assert.equal(saved?.basis, 'observations')
+      assert.deepEqual(conclusion.details, { accepted: true, obligationId: 'counter', outcome: 'pass' })
+      assert.deepEqual(conclusion.content, [{type: 'text', text: JSON.stringify(conclusion.details)}])
     } finally {
       if (previousUrl === undefined) delete process.env.PI_EPIC_BROWSER_URL
       else process.env.PI_EPIC_BROWSER_URL = previousUrl
@@ -1517,6 +1518,10 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
   const combined = agentVerified.cycles.at(-1)
   assert.deepEqual(combined?.evidence.map(e => e.conclusion?.invocationId), invocationIds)
   assert.deepEqual(combined?.probes?.map(p => p.obligationId), ['width', 'counter'])
+  const saved = combined?.evidence[1].conclusion
+  assert.deepEqual(saved?.evidenceIds, [combined?.probes?.[1].observations.at(-1)?.id])
+  assert.equal(saved?.observations[0].value, '1')
+  assert.equal(saved?.basis, 'observations')
   assert.equal(agentVerified.report?.readiness, 'verified')
   assert.equal(
     agentVerified.invocations.filter((i) => i.kind === 'repair').length,
@@ -1566,12 +1571,14 @@ test('real browser: live canvas images, video frame extraction and explicit conc
         { action: 'capture', selector: 'canvas', count: 2, intervalMs: 40 },
         { action: 'wait', durationMs: 200 },
       ] } as never, operation.signal, undefined, ctx)
-      const probe = result.details as BrowserProbe
+      const probe = result.details as ReturnType<typeof probeOutput>['details']
+      assert.ok(probe.observations)
+      assert.doesNotMatch(JSON.stringify(result.details), /invocationId|identity|artifact|trace|"steps"|\.webm/)
       assert.deepEqual(probe.probeErrors, [])
       assert.deepEqual(probe.observations.map(o => o.value), [20, 50])
       assert.equal(probe.images.length, 3)
       assert.ok(probe.images.every(i => i.width === 160 && i.height === 100 && i.selector === 'canvas'))
-      assert.ok(probe.images[2].timestamp > probe.images[1].timestamp)
+      assert.ok(probe.images[2].offsetMs > probe.images[1].offsetMs)
       const images = result.content.filter(c => c.type === 'image')
       assert.equal(images.length, 3)
       assert.ok(images.every(i => Buffer.from(i.data, 'base64').subarray(1, 4).toString() === 'PNG'))
@@ -1580,7 +1587,7 @@ test('real browser: live canvas images, video frame extraction and explicit conc
       assert.ok(probe.video, JSON.stringify(probe.probeErrors))
       assert.ok(probe.video.durationMs > 400)
       assert.equal(probe.video.width, 1280)
-      assert.equal(probe.video.stepTimings.length, probe.steps.length)
+      assert.equal(probe.video.stepTimings.length, 9)
       const midpoint = ({ startOffsetMs, endOffsetMs }: typeof probe.video.stepTimings[number]) =>
         Math.floor((startOffsetMs + endOffsetMs) / 2)
       const before = midpoint(probe.video.stepTimings[2])
@@ -1589,19 +1596,24 @@ test('real browser: live canvas images, video frame extraction and explicit conc
         'frames', { obligationId: 'paddle', probeId, offsetsMs } as never, operation.signal, undefined, ctx
       )
       await assert.rejects(extract('other-probe', [0]), /this obligation and invocation/)
-      await assert.rejects(extract(probe.id, [Math.ceil(probe.video.durationMs)]), /excluding/)
-      const extracted = await extract(probe.id, [after, before])
+      await assert.rejects(extract(probe.probeId, [Math.ceil(probe.video.durationMs)]), /excluding/)
+      const extracted = await extract(probe.probeId, [after, before])
       const videoImages = extracted.content.filter(c => c.type === 'image')
       assert.equal(videoImages.length, 2)
       assert.notEqual(videoImages[0].data, videoImages[1].data)
-      const recordedFrames = (extracted.details as BrowserProbe).images.filter(i => i.videoFrame)
-      assert.deepEqual(recordedFrames.map(i => i.videoFrame?.offsetMs), [before, after])
+      const recordedFrames = (extracted.details as typeof probe).images
+      assert.equal(recordedFrames[0].id, probe.probeId + '.img4')
+      assert.equal(recordedFrames[1].id, probe.probeId + '.img5')
+      assert.doesNotMatch(JSON.stringify(extracted.details), /stepTimings|observations|artifact/)
+      assert.deepEqual(recordedFrames.map(i => i.offsetMs), [before, after])
       assert.ok(recordedFrames.every(i => i.width === 1280 && i.height === 720))
       // Repeating a probe repeats setup on a fresh page: the old x=50 is gone.
       const fresh = await verify.execute('fresh', { obligationId: 'paddle', steps: [
         { action: 'observe', expression: 'window.x' }, { action: 'capture', count: 1, intervalMs: 0 },
       ] } as never, operation.signal, undefined, ctx)
-      const freshProbe = fresh.details as BrowserProbe
+      const freshProbe = fresh.details as typeof probe
+      assert.ok(freshProbe.observations)
+      assert.notEqual(freshProbe.probeId, probe.probeId)
       assert.equal(freshProbe.observations[0].value, 20)
       assert.equal(freshProbe.images[0].selector, undefined)
       assert.equal(freshProbe.images[0].width, 1280)
@@ -1617,8 +1629,7 @@ test('real browser: live canvas images, video frame extraction and explicit conc
         ],
         selfCheck: { alternativeExplanation: 'A different canvas object could move.', counterEvidence: 'The red paddle and its state coordinate both move from 20 to 50.', wouldPassIfBroken: false, reasoning: 'A stationary paddle would contradict both state and images.' },
       } as never, operation.signal, undefined, ctx)
-      assert.equal((conclusion.details as AcceptanceEvidence).outcome, 'pass')
-      assert.ok((conclusion.details as AcceptanceEvidence).attachments?.includes(probe.video.path))
+      assert.deepEqual(conclusion.details, { accepted: true, obligationId: 'paddle', outcome: 'pass' })
     } finally {
       if (oldUrl === undefined) delete process.env.PI_EPIC_BROWSER_URL
       else process.env.PI_EPIC_BROWSER_URL = oldUrl
@@ -1630,6 +1641,13 @@ test('real browser: live canvas images, video frame extraction and explicit conc
   const record = await f.store.read()
   assert.equal(record.report?.readiness, 'verified', JSON.stringify(record.report?.problems))
   assert.equal(record.cycles[0].probes?.length, 2)
+  const original = record.cycles[0].probes?.[0]
+  assert.ok(original?.video)
+  const evidence = record.cycles[0].evidence[0]
+  assert.ok(evidence.attachments?.includes(original.video.path))
+  assert.deepEqual(evidence.conclusion?.evidenceIds, [
+    ...original.observations.map(o => o.id), ...original.images.filter(i => i.videoFrame).map(i => i.id)
+  ])
   const report = reviewReportMarkdown(record.report as NonNullable<typeof record.report>, '/run/reviews/acceptance.md')
   assert.match(report, /Temporal comparison/)
   assert.match(report, /Watch recording \(WebM\)/)

@@ -147,7 +147,7 @@ export async function openBrowserBridge(
         if (prior >= 0) evidence.splice(prior, 1)
         response
           .writeHead(200, { 'content-type': 'application/json' })
-          .end(JSON.stringify({ ...await browserProbeResponse(probe, probe.images), coverage }))
+          .end(JSON.stringify({ ...await browserProbeResponse(probe, probe.images), coverage, requiredKeys: obligation.specification?.evidence }))
       }
     } catch (error) {
       if (response.destroyed) return

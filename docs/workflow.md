@@ -331,7 +331,11 @@ Within the same cycle, the retry prompt and browser tools cover only unresolved 
 
 On `browser_verify`, the Verifier can name measurements on `observe` and `playwright` steps. A declaration such as `"measurement":{"caseId":"desktop","target":"panel","targetIdentity":"#panel","keys":["width","height"]}` binds the returned object's properties to approved evidence keys. A single key can also bind a scalar. Omit `caseId` for obligations without a specification. The tool reports missing keys, ambiguous mappings and collection problems across the current invocation for this obligation. Coverage alone cannot establish a pass.
 
+`browser_verify` returns a short `probeId` and an `id` for each observation and image. Use these references verbatim for the same obligation within this Verifier invocation. Use `probeId` for frame extraction and structured case citations, and observation or image IDs for evidence. The runtime resolves these references to the full IDs stored in the review record. The tools reject raw UUIDs and references from earlier invocations.
+
 By default the Verifier submits its judgment and self-check through `browser_conclude`. This tool accepts no manual citations. The runtime cites all named samples, including repeated measurements of the same subject in one probe. An overall pass applies to every case. Other structured outcomes require a judgment per case, including gaps or suspected failures when applicable. Images, unnamed observations, or a key shared by different targets or probes require `browser_conclude_explicit`. In that mode the Verifier supplies observation and image IDs, structured observations, basis and the full evidence mapping for each planned case. Both paths produce the same review record and require the Verifier’s self-check. The runtime checks the approved specification, conclusion, probe records and cited image content again at acceptance. Checkpoint recovery validates those artifacts and retains the case inspections with their original verification attempt.
+
+On success, both conclusion tools return `accepted: true`, `obligationId` and `outcome`. For unknown references, the first issue of each kind lists the available probe or evidence IDs. Correct all occurrences of each invalid reference before resubmitting. If a new invocation needs evidence for an unresolved obligation, run a fresh probe.
 
 When either conclusion tool rejects a judgment, it returns `accepted: false` and an `issues` list. Each issue includes a code, a field path and a message. The Verifier addresses all reported issues together, collecting fresh measurements where needed. A rejected judgment creates no conclusion artifact and leaves any previously accepted conclusion unchanged.
 
@@ -339,7 +343,7 @@ The Verifier receives the approved `expected` text unchanged and chooses selecto
 
 The extension checks Playwright step syntax during plan submission and again before opening a probe page. A syntax error identifies the step for correction in the same session. Each probe that runs records a WebM. If Playwright's bundled FFmpeg is missing, run `npx playwright-core install ffmpeg` from the extension checkout.
 
-`browser_verify` returns the duration in milliseconds, dimensions and approximate action timings. `browser_video_frames` takes a probe ID and up to 12 distinct millisecond offsets per call. It saves timestamped PNGs alongside the probe without replaying it. The report links to the video and identifies extracted and cited frames.
+`browser_verify` returns the duration in milliseconds, dimensions and approximate action timings. `browser_video_frames` takes a probe ID and up to 12 distinct millisecond offsets per call. It saves timestamped PNGs alongside the probe without replaying it and returns only the requested frames with their evidence IDs and offsets from recording start. The report links to the video and identifies extracted and cited frames.
 
 ## 4. Review the results
 

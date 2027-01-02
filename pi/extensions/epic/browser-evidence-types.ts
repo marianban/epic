@@ -115,6 +115,7 @@ export interface RecordedBrowserConclusion extends BrowserConclusion {
 }
 
 export interface BrowserProbeResponse {
+  requiredKeys?: string[]
   coverage?: {
     complete: boolean
     cases: { caseId?: string; missing: string[]; ambiguous: string[] }[]
