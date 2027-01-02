@@ -112,11 +112,13 @@ flowchart TD
     Review -->|Approve| Freeze["Freeze acceptance criteria"]
     Freeze --> Plan["Plan scenarios for every criterion"]
     Plan -->|Optional| Check["Compile with validate_verification_checks and fix errors"]
-    Check --> Submit
-    Plan --> Submit["Submit the acceptance plan"]
+    Check --> Edit
+    Plan --> Edit["Add, replace or remove one check"]
+    Edit -->|Invalid edit or more checks| Edit
+    Edit --> Submit["Call submit_acceptance_plan with {}"]
     Submit --> Validate{"Local validation passes?"}
     Validate -->|No, attempts remain| Correct["Correct the reported errors"]
-    Correct --> Submit
+    Correct --> Edit
     Validate -->|No attempts left| Pause["Pause for recovery"]
     Plan -->|Normal stop without submission| Remind["Remind once in the same session"]
     Remind -->|Calls tool| Submit
@@ -132,14 +134,18 @@ flowchart TD
     FullReview --> Inspect{"Verification Plan Reviewer approves the checks?"}
     FocusedReview --> Inspect
     Inspect -->|Defects and attempts remain| ReviseChecks["Return plan and findings to a fresh Verification Planner session"]
-    ReviseChecks --> Submit
+    ReviseChecks --> Edit
     Inspect -->|Review failed or no attempts left| Pause
     Inspect -->|Approved| Save["Save the plan with the approved expectations unchanged"]
     Save --> Implement["Implement the task in the sandbox"]
     Implement --> Verify[["3. Verify and repair"]]
 ```
 
-An independent Verification Planner submits a complete set of scenarios through `submit_acceptance_plan`. Use one obligation for each independently decidable assertion. Keep known automated steps and deterministic checks such as `viewportBounds` for containment. When layout measurements depend on a future DOM, use `agent_browser` and omit `steps`. Write the pass rule in `expected`. Use `specification` for the target, setup, named cases and inputs, procedure, and evidence keys required for every case. The approved plan and checkpoint retain these fields. Existing prose plans use their approved text.
+The Verification Planner builds a draft with one obligation for each independently decidable assertion. Call `add_obligation` with an approved `criterionId`, `method`, `expected` and the fields for that method. The tool returns the assigned ID. Use `replace_obligation` with that ID and the replacement fields. The criterion stays fixed. Use `remove_obligation` with the ID to drop a check. The extension validates each edit before applying it. Failed edits leave the draft intact and spend no submission attempts.
+
+For a general `agent_browser` check, supply `target`, `setup`, `cases` as input descriptions, `procedure` and `evidence` as named measurements. The extension builds the specification and assigns case IDs. Write the pass rule in `expected`. Use `viewportBounds` alone for explicit containment checks with approved measurement settings. Keep automated steps for scripted assertions.
+
+Call `submit_acceptance_plan` alone with `{}`. The extension supplies frozen criteria and versions and checks complete coverage. The parent replays successful edits independently and verifies the submitted plan. Semantic review challenges what the checks prove against approved requirements. It may identify false positives or false negatives without prescribing a representation or adding acceptance conditions.
 
 For example, if the task requires centering within two CSS pixels after two stable frames, measure the rendered canvas center relative to the actual viewport. Cite both bounds samples, viewport size and computed offset for each requested resize. Centering alone implies no transient overflow restriction.
 
@@ -150,8 +156,8 @@ The read-only Verification Plan Reviewer inspects each locally valid candidate a
 - **Initial review.** The Verification Plan Reviewer inspects every obligation and submits all material blockers together through `submit_acceptance_plan_review`. Each finding identifies an obligation, problem, evidence and required correction. The extension replaces response-local IDs such as `new:1` with stable finding IDs such as `F1.1`.
 - **Revision review.** A fresh Verification Planner receives the rejected candidate and review. The reviewer compares the new candidate with that same history. Required inspection covers added or changed checks, prior open finding targets and remaining checks for criteria that lost an obligation. Unaffected decisions stand unless a change affects them or concrete evidence reveals a missed material defect.
 - **Reconciliation.** Every previously open ID needs current evidence and an explicit open or resolved disposition. Open findings keep their IDs and updated feedback. New and reopened findings require justification on revisions. Reopened defects reuse their resolved IDs. Approval requires no outstanding blockers. Invalid submissions receive tool validation feedback.
-- **History.** Each `acceptance_plan_reviewed` event records the scope, verdict, findings and reconciliation. The revision starts at 1 for each criterion version and counts reviewed candidates only. After each rejection the task ledger saves the latest reviewed candidate, open findings and resolved findings. Local validation failures and empty retries leave this history unchanged. When a session ends with a local rejection, the ledger separately saves the latest rejected tool arguments and field errors. The next completed review or a criteria change clears that draft. Resume continues the revision with the same finding IDs. Approval clears the pending review and saves the approved plan for reuse. Revising the criteria starts a new review.
-- Local corrections and semantic revisions share `1 + maxAcceptancePlanRepairs` planner submissions per batch, including calls Pi rejects before execution. The default allows **4 repairs** (**5 total submissions**). Review and planning use their agent timeouts and leave the verification budget untouched.
+- **History.** Each `acceptance_plan_reviewed` event records the scope, verdict, findings and reconciliation. The revision starts at 1 for each criterion version and counts reviewed candidates only. After each rejection the task ledger saves the latest reviewed candidate, open findings and resolved findings. Local validation failures and empty retries leave this history unchanged. After a local rejection or a session without submission, the ledger saves the last valid edits and diagnostics separately. Repeat detection compares the drafts submitted with `{}`. If the planner edits a rejected draft and stops before resubmitting, recovery lists the remaining coverage gaps or asks for submission when coverage is complete. This check spends no submission attempts. A malformed rejected payload is excluded from the next draft. The next completed review or a criteria change clears that draft. Resume continues the revision with the same finding IDs. Approval clears the pending review and saves the approved plan for reuse. Revising the criteria starts a new review.
+- Final submission attempts and semantic revisions share `1 + maxAcceptancePlanRepairs` planner submissions per batch, including final calls Pi rejects before execution. The default allows **4 repairs** (**5 total submissions**). Review and planning use their agent timeouts and leave the verification budget untouched.
 - If the planner still finishes without calling `submit_acceptance_plan` after the [same-session reminder](#required-agent-submissions), the extension can start a fresh session with the same frozen criteria and any pending review feedback. By default, `maxAcceptancePlanRetries` allows **2 retries** for empty sessions across the batch. Setting it to `0` disables these retries. Empty sessions consume no submission repairs.
 - Planning pauses when the retry limit is reached or a session ends with rejected submissions and no valid plan. Invocation, timeout, tool protocol, storage and saved-criteria errors also pause planning immediately. Check the diagnostics and use `/epic-resume` to reset both allowances and retry with the approved criteria.
 
@@ -248,21 +254,19 @@ The extension checkpoints passed check suites, smoke, scripted checks, browser o
 
 Agents use the read-only `inspect_project_changes` tool with no arguments to list application changes. It returns the Git HEAD and individual create, modify and delete entries, including staged, unstaged and untracked files. During a task it compares against the task baseline, including changes already committed since that baseline. Before a task it reports the working tree against HEAD. Both views exclude `.pi/`. Agents can still read patches and run `git diff --check`.
 
-The Verification Planner may include `fileHints` at the top level of the verification plan. Each category is optional. List each safe repository-relative file path once.
+The Verification Planner may call `set_file_hints` to replace the plan’s optional file predictions. Each category is optional. List each safe repository-relative file path once.
 
 ```json
 {
-  "fileHints": {
-    "changed": ["src/counter.js"],
-    "unchanged": ["src/layout.js"],
-    "new": ["tests/counter.test.js"]
-  }
+  "changed": ["src/counter.js"],
+  "unchanged": ["src/layout.js"],
+  "new": ["tests/counter.test.js"]
 }
 ```
 
 The Implementer uses these predictions to find relevant files. The Verifier and Reviewer follow the actual implementation beyond the hints. Differences from `fileHints` or `files.expectedChanges` never affect acceptance or trigger repairs by themselves.
 
-For an approved change-set criterion, use `method: "project_changes"` with `changeCheck: "scope"` and omit `paths`. The extension saves the observed Git changes with the evidence and rejects Git listing commands in acceptance plans. The Reviewer examines the full diff, including repairs, for relevance and explicit user restrictions. A targeted scope check also runs semantic review. Missing, ambiguous or pending assessments for the exact criterion ID leave the result inconclusive.
+For an approved change-set criterion, use `method: "project_changes"` without extra fields. The extension assigns `changeCheck: "scope"`. The extension saves the observed Git changes with the evidence and rejects Git listing commands in acceptance plans. The Reviewer examines the full diff, including repairs, for relevance and explicit user restrictions. A targeted scope check also runs semantic review. Missing, ambiguous or pending assessments for the exact criterion ID leave the result inconclusive.
 
 Saved verification plans with `changed`, `unchanged` or `only` path checks are incompatible. The extension rejects those checks without converting them into hints.
 
@@ -294,7 +298,7 @@ Use `{"kind":"shell","command":"…","commandProtocol":"verdict-v1"}` for pipeli
 
 Agents with shell validation enabled can use `validate_shell_command` to parse a single `command` or up to 64 `commands` with unique IDs. For example, `{"commands":[{"id":"AC1:O1","command":"npm run build"}]}` returns a result for that ID. The tool spends no submission or repair attempts.
 
-The extension runs `/bin/sh -n` on every submitted acceptance command and correction, even when the agent skips the tool. A syntax error identifies the command field and counts as a rejected submission. The parser reads the command without running it. It cannot confirm executable availability, assertion behavior or the syntax of embedded programs.
+The extension runs `/bin/sh -n` on every submitted acceptance command and correction, even when the agent skips the tool. A syntax error identifies the command field and rejects the edit before submission. The parser reads the command without running it. It cannot confirm executable availability, assertion behavior or the syntax of embedded programs.
 
 The planner writes each obligation’s `expected` as a plain-language observable result independent of the command. During submission, the extension compiles simple, literal, quoted `node -e` and `node --eval` scripts without executing them. It returns regex syntax errors for correction in the same session. Dynamic patterns, other languages and valid expressions that match unintended text still need runtime verification.
 
@@ -326,6 +330,8 @@ Within the same cycle, the retry prompt and browser tools cover only unresolved 
 On `browser_verify`, the Verifier can name measurements on `observe` and `playwright` steps. A declaration such as `"measurement":{"caseId":"desktop","target":"panel","targetIdentity":"#panel","keys":["width","height"]}` binds the returned object's properties to approved evidence keys. A single key can also bind a scalar. Omit `caseId` for obligations without a specification. The tool reports missing keys, ambiguous mappings and collection problems across the current invocation for this obligation. Coverage alone cannot establish a pass.
 
 By default the Verifier submits its judgment and self-check through `browser_conclude`. This tool accepts no manual citations. The runtime cites all named samples, including repeated measurements of the same subject in one probe. An overall pass applies to every case. Other structured outcomes require a judgment per case, including gaps or suspected failures when applicable. Images, unnamed observations, or a key shared by different targets or probes require `browser_conclude_explicit`. In that mode the Verifier supplies observation and image IDs, structured observations, basis and the full evidence mapping for each planned case. Both paths produce the same review record and require the Verifier’s self-check. The runtime checks the approved specification, conclusion, probe records and cited image content again at acceptance. Checkpoint recovery validates those artifacts and retains the case inspections with their original verification attempt.
+
+When either conclusion tool rejects a judgment, it returns `accepted: false` and an `issues` list. Each issue includes a code, a field path and a message. The Verifier addresses all reported issues together, collecting fresh measurements where needed. A rejected judgment creates no conclusion artifact and leaves any previously accepted conclusion unchanged.
 
 The Verifier receives the approved `expected` text unchanged and chooses selectors and Playwright operations against the running application. For each case it identifies the evidence and records the target identity, actual inputs, measured values, units, coordinate frame and calculation. For numeric layout checks the Verifier samples consecutive frames in the page when required and uses measured values without optional video frames. It challenges its conclusion in a self-check. The independent Reviewer checks the original rule against the probe steps and raw observations, including whether the probe used rendered CSS bounds or backing dimensions. Missing measurements are inconclusive. Use the existing targeted evidence retry and send persistent gaps to human review.
 
@@ -409,7 +415,7 @@ Use `/epic-status` to identify the current stage. Read the diagnostics, address 
 | --- | --- |
 | Package setup before run creation | Fix configuration, dependencies or npm access and retry `/epic <epic>`. |
 | Scouting, planning, revision, approval, decomposition or plan checkpoint | Use `/epic-resume` to retry the failed operation. |
-| Acceptance planning | Use `/epic-resume` to reset both retry and repair allowances. The new planner corrects the latest locally rejected draft using its validation errors and any outstanding review findings. Without a saved draft it revises the last reviewed candidate, if available. Only reviewed candidates count toward the review revision. |
+| Acceptance planning | Use `/epic-resume` to reset both retry and repair allowances. The planner continues from validated edits and outstanding findings. If rejected arguments are malformed, it uses the last reviewed candidate or starts empty when none exists. Only reviewed candidates count toward the review revision. |
 | Escalated task | Use `/epic-resume` to retry task execution. |
 | Results review | `/epic-resume` uses the remaining allowance. It continues queued work or starts fresh full verification if the queue finished. Use the dashboard to grant more time or attempts. |
 | Interrupted repair | Ordinary resume does not repeat it. An explicit extension allows a fresh attempt within the limit. A completed repair resumes at verification. |

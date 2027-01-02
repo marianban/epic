@@ -98,7 +98,8 @@ function validatePlan(
   value: unknown,
   criteria: ApprovedCriterion[],
   criterionVersion: number,
-  scenarioVersion: number | undefined
+  scenarioVersion: number | undefined,
+  requireCoverage: boolean
 ): VerificationPlan {
   const schemaIssues = shapeIssues(planValidator, value, '')
   const issues = [
@@ -108,6 +109,7 @@ function validatePlan(
       criteria,
       criterionVersion,
       scenarioVersion,
+      requireCoverage,
       fieldUsable(schemaIssues)
     ),
   ]
@@ -137,7 +139,7 @@ export function validateVerificationPlan(
   criteria: ApprovedCriterion[],
   criterionVersion: number
 ): VerificationPlan {
-  return validatePlan(value, criteria, criterionVersion, undefined)
+  return validatePlan(value, criteria, criterionVersion, undefined, true)
 }
 
 export function validateSubmittedPlan(
@@ -146,5 +148,22 @@ export function validateSubmittedPlan(
   criterionVersion: number,
   scenarioVersion: number
 ): VerificationPlan {
-  return validatePlan(value, criteria, criterionVersion, scenarioVersion)
+  return validatePlan(value, criteria, criterionVersion, scenarioVersion, true)
+}
+
+export function validateDraft(
+  value: unknown,
+  context: {
+    criteria: ApprovedCriterion[]
+    criterionVersion: number
+    scenarioVersion: number
+  }
+): VerificationPlan {
+  return validatePlan(
+    value,
+    context.criteria,
+    context.criterionVersion,
+    context.scenarioVersion,
+    false
+  )
 }

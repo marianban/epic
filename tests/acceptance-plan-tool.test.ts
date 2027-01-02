@@ -1,8 +1,14 @@
-import { registerCheckTool, checkToolName } from '../pi/extensions/epic/verification-check-tool.ts'
+import {
+  registerCheckTool,
+  checkToolName,
+} from '../pi/extensions/epic/verification-check-tool.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { compile } from '@earendil-works/pi-schema'
-import { runSubmissionTool, type ScriptedTurn } from './submission-tool-fixture.ts'
+import {
+  runSubmissionTool,
+  type ScriptedTurn,
+} from './submission-tool-fixture.ts'
 import { registerAcceptancePlannerTools } from '../pi/extensions/epic/acceptance-planner-tools.ts'
 import {
   AcceptancePlanSession,
@@ -35,7 +41,7 @@ function plan(): VerificationPlan {
     criteria: context.criteria,
     obligations: [
       {
-        id: 'task:O1',
+        id: 'task:AC1:O1',
         criterionId: 'task:AC1',
         expected: 'The game is visible.',
         method: 'agent_browser',
@@ -44,56 +50,246 @@ function plan(): VerificationPlan {
     ],
   }
 }
-function malformed(): Record<string, unknown> {
-  return {
-    ...plan(),
-    obligations: [
-      {
-        ...plan().obligations[0],
-        steps: [{ action: 'capture', value: 'scene-start' }],
-      },
-    ],
-  }
+const browser = {
+  criterionId: 'task:AC1',
+  method: 'agent_browser',
+  expected: 'Visible',
+  target: 'Main panel',
+  setup: 'Wait for readiness',
+  cases: ['Desktop', 'Mobile'],
+  procedure: ['Measure bounds'],
+  evidence: ['bounds'],
 }
+const addBrowser = { tool: 'add_obligation', args: browser }
+const submit = [{}]
 
-function runPi(t: TestContext, script: ScriptedTurn[], maxSubmissions: number) {
-  const planning = { ...context, maxSubmissions }
-  return runSubmissionTool(t, script, 'submit_acceptance_plan',
-    pi => {
+function runPi(
+  t: TestContext,
+  script: ScriptedTurn[],
+  maxSubmissions: number,
+  criteria = context.criteria
+) {
+  const planning = { ...context, criteria, maxSubmissions }
+  return runSubmissionTool(
+    t,
+    script,
+    'submit_acceptance_plan',
+    (pi) => {
       registerCheckTool(pi)
       registerAcceptancePlannerTools(pi, planning)
-    }, new AgentOutputCollector({ acceptancePlan: planning }))
+    },
+    new AgentOutputCollector({ acceptancePlan: planning })
+  )
 }
 
-test('Pi schema rejections are corrected in the same session without constrained sampling', async (t) => {
-  const result = await runPi(t, [[malformed()], [plan()]], 3)
-  assert.equal(result.requests, 2)
-  assert.equal(result.errors.length, 1)
-  assert.match(result.errors[0], /count/)
-  assert.match(result.errors[0], /intervalMs/)
-  assert.deepEqual(result.output.acceptancePlan?.plan, plan())
-  assert.equal(result.output.acceptancePlan?.submissions.length, 2)
-  assert.equal(result.output.acceptancePlan?.submissions[0].accepted, false)
-  assert.equal(result.output.acceptancePlan?.submissions[1].accepted, true)
-  const tool = result.inputs[0].messages
-    .flatMap((message) =>
-      message.role === 'system' ? (message.toolsAdded ?? []) : []
-    )
-    .find((item) => item.name === 'submit_acceptance_plan')
-  assert.ok(tool)
-  assert.equal(tool.constrainedSampling, false)
+test('Pi edits are atomic, assign IDs and do not spend final submissions', async (t) => {
+  const result = await runPi(
+    t,
+    [
+      { tool: 'add_obligation', args: { ...browser, id: 'invented' } },
+      {
+        tool: 'add_obligation',
+        args: { ...browser, pathHints: ['src/main.js'] },
+      },
+      addBrowser,
+      { tool: 'set_file_hints', args: { new: ['src/main.js'] } },
+      {
+        tool: 'add_obligation',
+        args: {
+          criterionId: 'task:AC1',
+          expected: 'Trace',
+          method: 'source_review',
+          question: 'Where is the panel mounted?',
+        },
+      },
+      {
+        tool: 'replace_obligation',
+        args: {
+          id: 'task:AC1:O2',
+          method: 'source_review',
+          expected: 'Broken',
+        },
+      },
+      {
+        tool: 'replace_obligation',
+        args: {
+          id: 'task:AC1:O1',
+          method: 'agent_browser',
+          target: browser.target,
+          setup: browser.setup,
+          expected: 'Corrected',
+          cases: ['Mobile', 'Wide'],
+          procedure: browser.procedure,
+          evidence: browser.evidence,
+        },
+      },
+      submit,
+    ],
+    1
+  )
+  assert.equal(result.errors.length, 3, JSON.stringify(result.errors))
+  const output = result.output.acceptancePlan
+  assert.equal(output?.protocolError, undefined)
+  assert.equal(output?.submissions.length, 1)
+  const value = output?.plan
+  assert.ok(value)
+  assert.deepEqual(value.fileHints, { new: ['src/main.js'] })
+  assert.deepEqual(value.criteria, context.criteria)
+  assert.deepEqual(
+    value.obligations.map((o) => o.id),
+    ['task:AC1:O1', 'task:AC1:O2']
+  )
+  assert.deepEqual(value.obligations[0].specification?.cases, [
+    { id: 'case-2', input: 'Mobile' },
+    { id: 'case-3', input: 'Wide' },
+  ])
+  assert.equal(value.obligations[1].expected, 'Trace')
 })
 
-test('a planner reminder preserves the single submission allowance', async t => {
-  const result = await runPi(t, [{ stopReason: 'stop', text: '' }, [plan()]], 1)
-  assert.equal(result.requests, 2)
+test('only final coverage errors spend submissions and failed edits preserve the draft', async (t) => {
+  const result = await runPi(
+    t,
+    [
+      addBrowser,
+      { tool: 'remove_obligation', args: { id: 'task:AC1:O1' } },
+      submit,
+      addBrowser,
+      submit,
+    ],
+    2
+  )
+  const output = result.output.acceptancePlan
+  assert.deepEqual(
+    output?.submissions.map((s) => s.accepted),
+    [false, true]
+  )
+  assert.equal(output?.submissions[0].issues[0].code, 'omitted_criterion')
+  assert.equal(output?.plan?.obligations[0].id, 'task:AC1:O2')
+})
+
+const twoCriteria = [
+  ...context.criteria,
+  { id: 'task:AC2', text: 'Second check' },
+]
+
+test('Pi and parent compare rejected drafts even though final arguments are empty', async (t) => {
+  const result = await runPi(
+    t,
+    [submit, addBrowser, submit, submit],
+    3,
+    twoCriteria
+  )
+  const attempts = result.output.acceptancePlan?.submissions
+  assert.ok(attempts)
+  assert.equal(attempts[1].repeat, undefined)
+  assert.equal(attempts[1].issues[0].received, 'array of length 1')
+  assert.doesNotMatch(result.errors[1], /identical_submission|unchanged_fields/)
+  assert.match(result.errors[1], /array of length 1/)
+  assert.equal(attempts[2].repeat?.kind, 'identical_submission')
+  assert.equal(attempts[2].repeat?.previousAttempt, 2)
+  assert.match(result.errors[2], /identical_submission/)
+})
+
+test('recovery describes edits after rejection without spending another attempt', async (t) => {
+  const stop = { stopReason: 'stop', text: '' } as const
+  const turns = [submit, addBrowser, stop, stop]
+  const partial = await runPi(t, turns, 2, twoCriteria)
+  const output = partial.output.acceptancePlan
+  assert.ok(output?.lastRejection)
+  assert.equal(output.submissions.length, 1)
+  assert.equal(output.submissions[0].issues.length, 2)
+  assert.equal(output.lastRejection.issues.length, 1)
+  assert.match(output.lastRejection.issues[0].message, /task:AC2/)
+  assert.deepEqual(output.lastRejection.args, output.draft)
+
+  const complete = await runPi(t, turns, 2)
+  const recovered = complete.output.acceptancePlan
+  assert.ok(recovered?.lastRejection)
+  assert.equal(recovered.lastRejection.issues[0].code, 'missing_submission')
+  assert.equal(recovered.submissions[0].issues[0].code, 'omitted_criterion')
+  assert.equal(recovered.plan, undefined)
+})
+
+test('parent rejects mismatched edits and incomplete calls', () => {
+  const start = {
+    type: 'tool_execution_start',
+    toolName: 'add_obligation',
+    toolCallId: 'edit',
+    args: browser,
+  }
+  const bad = new AcceptancePlanSession(context)
+  bad.observe(start)
+  bad.observe({
+    ...start,
+    type: 'tool_execution_end',
+    isError: false,
+    result: { details: { tool: 'add_obligation', id: 'forged' } },
+  })
+  assert.match(bad.finish().protocolError ?? '', /draft acknowledgement/)
+  assert.deepEqual(bad.snapshot().draft?.obligations, [])
+  const unfinished = new AcceptancePlanSession(context)
+  unfinished.observe(start)
+  assert.match(
+    unfinished.finish().protocolError ?? '',
+    /before its tool result/
+  )
+})
+
+test('a new planner session can replace one reviewed check without resubmitting its siblings', async (t) => {
+  const seed = plan()
+  seed.obligations.push({
+    id: 'task:AC1:O2',
+    method: 'source_review',
+    criterionId: 'task:AC1',
+    question: 'Trace the mount',
+    expected: 'Mounted',
+  })
+  const planning = { ...context, draft: seed }
+  const result = await runSubmissionTool(
+    t,
+    [
+      {
+        tool: 'replace_obligation',
+        args: {
+          id: 'task:AC1:O2',
+          method: 'source_review',
+          expected: 'Mounted',
+          question: 'Trace the mount through helpers',
+        },
+      },
+      submit,
+    ],
+    'submit_acceptance_plan',
+    (pi) => registerAcceptancePlannerTools(pi, planning),
+    new AgentOutputCollector({ acceptancePlan: planning })
+  )
+  const value = result.output.acceptancePlan?.plan
+  assert.ok(value)
+  assert.deepEqual(value.obligations[0], seed.obligations[0])
+  assert.deepEqual(value.obligations[1], {
+    ...seed.obligations[1],
+    question: 'Trace the mount through helpers',
+  })
+  assert.equal(seed.obligations[1].question, 'Trace the mount')
+})
+
+test('a planner reminder preserves the single submission allowance', async (t) => {
+  const result = await runPi(
+    t,
+    [addBrowser, { stopReason: 'stop', text: '' }, submit],
+    1
+  )
+  assert.equal(result.requests, 3)
   assert.equal(result.reminders.length, 1)
   assert.match(result.reminders[0], /submit_acceptance_plan/)
   assert.equal(result.output.acceptancePlan?.submissions.length, 1)
-  assert.deepEqual(result.output.acceptancePlan?.plan, plan())
+  assert.equal(
+    result.output.acceptancePlan?.plan?.obligations[0].expected,
+    'Visible'
+  )
 })
 
-test('a planner that ignores the reminder still reports an empty session for retry', async t => {
+test('a planner that ignores the reminder still reports an empty session for retry', async (t) => {
   const stop = { stopReason: 'stop', text: '' } as const
   const result = await runPi(t, [stop, stop], 1)
   assert.equal(result.requests, 2)
@@ -104,59 +300,25 @@ test('a planner that ignores the reminder still reports an empty session for ret
   assert.equal(result.output.acceptancePlan?.exhausted, false)
 })
 
-test('zero repairs stops after a Pi pre-execution rejection', async (t) => {
-  const result = await runPi(t, [[malformed()], [plan()]], 1)
-  assert.deepEqual(result.reminders, [])
-  assert.equal(result.requests, 1, JSON.stringify(result.output.acceptancePlan))
-  assert.equal(result.output.acceptancePlan?.exhausted, true)
-  assert.equal(result.output.acceptancePlan?.plan, undefined)
-  assert.equal(result.output.failureReason, undefined)
+test('final arguments cannot overwrite the draft, and exhaustion cancels queued calls', async (t) => {
+  const result = await runPi(
+    t,
+    [addBrowser, [plan()], [plan()], [plan(), {}]],
+    3
+  )
+  const output = result.output.acceptancePlan
+  assert.equal(output?.exhausted, true)
+  assert.equal(output.protocolError, undefined)
+  assert.equal(output.submissions.length, 3)
+  assert.equal(output.submissions[1].repeat?.kind, 'identical_submission')
+  assert.deepEqual(output.lastRejection?.args, output.draft)
+  assert.equal(output.draft?.obligations[0].expected, 'Visible')
+  const accepted = await runPi(t, [addBrowser, [{}, {}]], 1)
+  assert.equal(accepted.output.acceptancePlan?.submissions.length, 1)
+  assert.equal(accepted.output.acceptancePlan?.protocolError, undefined)
 })
 
-test('semantic rejections also receive feedback and exhaust the submission allowance', async (t) => {
-  const bad = { ...plan(), version: 2 }
-  const result = await runPi(t, [[bad], [bad], [bad], [plan()]], 3)
-  assert.equal(result.requests, 3)
-  assert.equal(result.output.acceptancePlan?.exhausted, true)
-  assert.equal(result.output.acceptancePlan?.submissions.length, 3)
-  assert.match(result.errors[0], /expected scenario version 1/)
-  const [first, second, last] = result.errors.map(error => JSON.parse(JSON.parse(error)[0].text))
-  assert.equal(first.repeat, undefined)
-  assert.equal(first.issues[0].example, 1)
-  assert.equal(second.repeat.kind, 'identical_submission')
-  assert.equal(second.repeat.previousAttempt, 1)
-  assert.deepEqual(second.repeat.paths, ['version'])
-  assert.deepEqual(second.exampleSubmission, plan())
-  assert.deepEqual(second.repeat, result.output.acceptancePlan?.submissions[1].repeat)
-  assert.equal(last.repeat.previousAttempt, 2)
-  assert.equal(last.remainingCorrections, 0)
-  assert.equal(last.exampleSubmission, undefined)
-  assert.equal(result.output.acceptancePlan?.plan, undefined)
-})
-
-test('acceptance stops later submissions in the same tool batch', async (t) => {
-  const result = await runPi(t, [[plan(), plan()]], 3)
-  assert.equal(result.requests, 1)
-  assert.equal(result.output.acceptancePlan?.submissions.length, 1)
-  assert.equal(result.output.acceptancePlan?.protocolError, undefined)
-  assert.deepEqual(result.output.acceptancePlan?.plan, plan())
-
-  const exhausted = await runPi(t, [[{ ...plan(), version: 2 }, plan()]], 1)
-  assert.equal(exhausted.requests, 1)
-  assert.equal(exhausted.output.acceptancePlan?.submissions.length, 1)
-  assert.equal(exhausted.output.acceptancePlan?.protocolError, undefined)
-  assert.equal(exhausted.output.acceptancePlan?.exhausted, true)
-})
-
-test('Pi coercion cannot silently normalize acceptance plans', async (t) => {
-  const bad = { ...plan(), version: '1' }
-  const result = await runPi(t, [[bad], [plan()]], 3)
-  assert.equal(result.requests, 2)
-  assert.equal(result.output.acceptancePlan?.submissions[0].accepted, false)
-  assert.deepEqual(result.output.acceptancePlan?.plan, plan())
-})
-
-test('the next agent turn receives combined schema and semantic errors', async (t) => {
+test('combined schema and semantic errors retain field paths', () => {
   const bad = {
     ...plan(),
     version: 2,
@@ -185,14 +347,14 @@ test('the next agent turn receives combined schema and semantic errors', async (
     ],
   }
   const original = structuredClone(bad)
-  const result = await runPi(t, [[bad], [plan()]], 3)
-  assert.equal(result.requests, 2)
-  assert.deepEqual(
-    bad,
-    original,
-    'Validation must not normalize submitted data'
-  )
-  const issues = result.output.acceptancePlan?.submissions[0].issues
+  let issues
+  try {
+    validateSubmittedPlan(bad, context.criteria, 1, 1)
+  } catch (error) {
+    assert.ok(error instanceof PlanValidationError)
+    issues = error.issues
+  }
+  assert.deepEqual(bad, original)
   assert.ok(issues)
   const expected = [
     ['obligations[0].steps[0].count', 'required'],
@@ -214,14 +376,6 @@ test('the next agent turn receives combined schema and semantic errors', async (
     issues.map(({ path, code }) => [path, code]),
     expected
   )
-  const feedback = result.inputs[1].messages
-    .filter((message) => message.role === 'toolResult')
-    .flatMap((message) => message.content)
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n')
-  assert.deepEqual(JSON.parse(feedback), { issues, remainingCorrections: 2 })
-  assert.deepEqual(result.output.acceptancePlan?.plan, plan())
 })
 
 test('malformed prerequisite fields suppress only dependent semantic checks', () => {
@@ -309,7 +463,7 @@ test('submission collector requires correlated successful tool results and rejec
     type: 'tool_execution_start',
     toolName: 'submit_acceptance_plan',
     toolCallId: 'call',
-    args: plan(),
+    args: {},
   }
   duplicate.observe(start)
   duplicate.observe(start)
@@ -330,7 +484,7 @@ test('submission collector requires correlated successful tool results and rejec
     )
   )
   assert.equal(prose.finish().acceptancePlan?.plan, undefined)
-  const changed = new AcceptancePlanSession(context)
+  const changed = new AcceptancePlanSession({ ...context, draft: plan() })
   changed.observe(start)
   const other = plan()
   other.obligations[0].expected = 'Changed expectation'
@@ -376,123 +530,106 @@ test('semantic validation preserves frozen criteria, coverage and execution requ
     )
 })
 
-function withCommand(command: string) {
-  return {
-    ...plan(),
-    obligations: [
-      {
-        id: 'task:O1',
-        criterionId: 'task:AC1',
-        expected: 'The game is visible.',
-        method: 'static',
-        execution: { kind: 'shell', commandProtocol: 'verdict-v1', command },
-      },
-    ],
-  }
-}
-
-test('Node bodies compile without invocation in the tool and collector', async (t) => {
+test('invalid executable edits are rejected before execution and can be fixed for free', async (t) => {
+  const command = (command: string) => ({
+    tool: 'add_obligation',
+    args: {
+      criterionId: 'task:AC1',
+      expected: 'Visible',
+      method: 'static',
+      execution: { kind: 'shell', commandProtocol: 'verdict-v1', command },
+    },
+  })
   const node = (source: string) => ({
-    ...plan(),
-    obligations: [
+    tool: 'add_obligation',
+    args: {
+      criterionId: 'task:AC1',
+      expected: 'Visible',
+      method: 'static',
+      execution: { kind: 'node', source },
+    },
+  })
+  const playwright = (code: string) => ({
+    tool: 'add_obligation',
+    args: {
+      criterionId: 'task:AC1',
+      expected: 'Visible',
+      method: 'automated',
+      steps: [
+        { action: 'playwright', code },
+        { action: 'visible', selector: '#root', value: '' },
+      ],
+    },
+  })
+  const result = await runPi(
+    t,
+    [
       {
-        id: 'task:O1',
-        criterionId: 'task:AC1',
-        expected: 'Mount exists',
-        method: 'static',
-        execution: { kind: 'node', source },
+        tool: checkToolName,
+        args: {
+          checks: [{ id: 'read', execution: node('return (').args.execution }],
+        },
       },
+      node('return ('),
+      command('if true'),
+      command('node -e "const bad = /[/"'),
+      command("node --eval 'const bad = /(/'"),
+      playwright('await page.title('),
+      playwright('throw Error("must never execute")'),
+      node('await Promise.resolve(); throw Error("never run")'),
+      command('echo ok'),
+      submit,
     ],
-  })
-  const valid = node('await Promise.resolve()\nthrow Error("never run")')
-  const result = await runPi(t, [[node('return /[/')], [valid]], 2)
-  assert.equal(
-    result.output.acceptancePlan?.submissions[0].issues[0].path,
-    'obligations[0].execution.source'
+    1
   )
-  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
+  assert.equal(result.errors.length, 5, JSON.stringify(result.errors))
+  assert.match(result.errors[0], /execution.source/)
+  assert.match(result.errors[1], /execution.command/)
+  assert.match(result.errors[2], /Invalid regular expression/)
+  assert.match(result.errors[3], /Invalid regular expression/)
+  assert.match(result.errors[4], /steps.*code/)
+  assert.equal(result.output.acceptancePlan?.plan?.obligations.length, 3)
+  assert.equal(result.output.acceptancePlan?.submissions.length, 1)
 })
 
-test('shell syntax errors reach the planner and parent before review', async t => {
-  const invalid = withCommand(`node -e 'const mount = /id=["'"']game-container["'"']/.test(h);'`)
-  const valid = withCommand(`node -e 'throw Error("must never execute")'`)
-  const result = await runPi(t, [[invalid], [valid]], 2)
-  assert.equal(result.errors.length, 1)
-  assert.match(result.errors[0], /invalid_shell_syntax/)
-  assert.ok(result.output.acceptancePlan)
-  const [issue] = result.output.acceptancePlan.submissions[0].issues
-  assert.equal(issue.path, 'obligations[0].execution.command')
-  assert.equal(issue.code, 'invalid_shell_syntax')
-  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
-})
-
-test('plan submission rejects malformed regex literals without executing JavaScript', async t => {
-  const valid = withCommand(`node -e 'throw Error("must never execute"); /visible/.test("visible")'`)
-  const result = await runPi(t, [
-    [withCommand('node -e "const bad = /[/"')],
-    [withCommand("node --eval 'const bad = /(/'")],
-    [valid],
-  ], 3)
-  assert.equal(result.errors.length, 2)
-  assert.match(JSON.stringify(result.errors), /Invalid regular expression/)
-  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
-})
-
-test('planner corrects Playwright syntax before running any code', async t => {
-  const withCode = (code: string) => ({
-    ...plan(),
-    obligations: [{ ...plan().obligations[0], steps: [{ action: 'playwright', code }] }],
-  })
-  const invalid = withCode('await page.title(')
-  const valid = withCode('throw Error("must never execute"); return await page.title()')
-  const result = await runPi(t, [[invalid], [valid]], 2)
-  assert.equal(result.errors.length, 1)
-  assert.match(result.errors[0], /obligations\[0\]\.steps\[0\]\.code/)
-  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
-})
-
-test('free checks and counted submissions report matching syntax issues once', async t => {
-  const checks = [
-    { id: 'read', execution: { kind: 'node', source: 'return (' } },
-    { id: 'list', execution: { kind: 'shell', commandProtocol: 'verdict-v1', command: 'if true' } },
-  ]
-  const invalid = {
-    ...plan(),
-    obligations: checks.map(check => ({
-      ...check, method: 'static', criterionId: 'task:AC1', expected: 'Visible',
-    })),
+test('browser specifications cannot mix with typed containment or coerce dimensions', async (t) => {
+  const bounds = {
+    viewports: [{ width: 1280, height: 720 }],
+    readiness: 'ready',
+    stabilization: 'stable',
+    observationMs: 250,
+    tolerancePx: 2,
+    temporaryOverflow: 'forbidden',
   }
-  const result = await runPi(t, [
-    { tool: checkToolName, args: { checks } }, [invalid], [plan()],
-  ], 2)
-  const responses = result.inputs[2].messages
-    .filter(message => message.role === 'toolResult')
-    .flatMap(message => message.content)
-    .filter(part => part.type === 'text')
-    .map(part => JSON.parse(part.text))
-  const attempts = result.output.acceptancePlan?.submissions
-  assert.ok(attempts)
-  assert.deepEqual(attempts.map(a => a.accepted), [false, true])
-  const issues = attempts[0].issues
-  assert.deepEqual(responses[1], { issues, remainingCorrections: 1 })
-  assert.deepEqual(issues.map(i => i.code), ['invalid_javascript', 'invalid_shell_syntax'])
-  assert.deepEqual(responses[0], {
-    valid: false,
-    results: checks.map(({ id }, index) => {
-      const field = index === 0 ? 'source' : 'command'
-      const issue = issues[index]
-      assert.equal(issue.path, `obligations[${index}].execution.${field}`)
-      assert.ok(issue.message.startsWith(`Check ${id}: `))
-      return { id, valid: false, issues: [{
-        path: `checks[${index}].execution.${field}`,
-        code: issue.code, message: issue.message.slice(`Check ${id}: `.length),
-        expected: issue.expected, received: issue.received, correction: issue.correction,
-      }] }
-    }),
-  })
+  const containment = {
+    criterionId: browser.criterionId,
+    method: 'agent_browser',
+    expected: 'Contained',
+    viewportBounds: bounds,
+  }
+  const result = await runPi(
+    t,
+    [
+      { tool: 'add_obligation', args: { ...browser, viewportBounds: bounds } },
+      {
+        tool: 'add_obligation',
+        args: {
+          ...containment,
+          viewportBounds: { ...bounds, tolerancePx: '2' },
+        },
+      },
+      { tool: 'add_obligation', args: containment },
+      submit,
+    ],
+    1
+  )
+  assert.equal(result.errors.length, 2)
+  assert.deepEqual(result.output.acceptancePlan?.plan?.obligations, [
+    { ...containment, id: 'task:AC1:O1' },
+  ])
 })
 
-test('structured browser specifications have identical tool and collector diagnostics', async (t) => {
+test('structured browser specifications report exact paths', () => {
   const valid = plan()
   const check = valid.obligations[0]
   delete check.steps
@@ -514,8 +651,13 @@ test('structured browser specifications have identical tool and collector diagno
   spec.procedure = []
   spec.evidence = []
   bad.obligations[0].steps = [{ action: 'observe', expression: 'innerWidth' }]
-  const result = await runPi(t, [[bad], [valid]], 2)
-  const issues = result.output.acceptancePlan?.submissions[0].issues
+  let issues
+  try {
+    validateSubmittedPlan(bad, context.criteria, 1, 1)
+  } catch (error) {
+    assert.ok(error instanceof PlanValidationError)
+    issues = error.issues
+  }
   assert.ok(issues)
   assert.deepEqual(
     new Set(issues.map((issue) => issue.path)),
@@ -529,14 +671,6 @@ test('structured browser specifications have identical tool and collector diagno
       ].map((path) => 'obligations[0].' + path)
     )
   )
-  const feedback = result.inputs[1].messages
-    .filter((m) => m.role === 'toolResult')
-    .flatMap((m) => m.content)
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n')
-  assert.deepEqual(JSON.parse(feedback).issues, issues)
-  assert.deepEqual(result.output.acceptancePlan?.plan, valid)
   spec.cases = []
   assert.throws(
     () => validateSubmittedPlan(bad, context.criteria, 1, 1),

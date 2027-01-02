@@ -1,9 +1,10 @@
+import { BrowserValidation } from './browser-validation.ts'
 import type {
   BrowserCaseResult,
   BrowserConclusion,
   BrowserProbe,
 } from './browser-evidence-types.ts'
-import { assertSuspectedFailure } from './evidence-outcome.ts'
+import { suspectedFailureProblem } from './evidence-outcome.ts'
 import type {
   EvidenceOutcome,
   VerificationObligation,
@@ -32,60 +33,173 @@ function validateCase(
   result: BrowserCaseResult,
   keys: string[],
   conclusion: BrowserConclusion,
-  probes: BrowserProbe[]
+  probes: BrowserProbe[],
+  issues: BrowserValidation,
+  path: string
 ) {
   const { caseId, outcome, gap, evidence } = result
   if (!['pass', 'fail', 'likely-fail', 'inconclusive'].includes(outcome))
-    throw new Error('Invalid outcome for case ' + caseId)
-  assertSuspectedFailure(outcome, result.suspectedFailure)
+    issues.add(
+      'INVALID_OUTCOME',
+      path + '.outcome',
+      'Invalid outcome for case ' + caseId
+    )
+  const problem = suspectedFailureProblem(outcome, result.suspectedFailure)
+  if (problem)
+    issues.add('SUSPECTED_FAILURE', path + '.suspectedFailure', problem)
   if (
     outcome === 'inconclusive'
       ? typeof gap !== 'string' || !gap.trim()
       : gap !== undefined
   )
-    throw new Error(
+    issues.add(
+      'INVALID_GAP',
+      path + '.gap',
       'Describe the evidence gap for each inconclusive case only: ' + caseId
     )
   if (!Array.isArray(evidence))
-    throw new Error('Missing evidence list for case ' + caseId)
-  for (const ref of evidence) {
+    return issues.add(
+      'MISSING_EVIDENCE',
+      path + '.evidence',
+      'Missing evidence list for case ' + caseId
+    )
+  for (const [index, ref] of evidence.entries()) {
+    const field = path + '.evidence[' + index + ']'
+    if (!ref) {
+      issues.add(
+        'INVALID_REFERENCE',
+        field,
+        'Supply a case evidence reference.'
+      )
+      continue
+    }
     const probe = probes.find((p) => p.id === ref.probeId)
     const label = `Case ${caseId}, evidence key ${ref.key}`
     if (!keys.includes(ref.key))
-      throw new Error(
+      issues.add(
+        'UNKNOWN_KEY',
+        field + '.key',
         `${label}: use an exact specification evidence key from ${JSON.stringify(keys)}.`
       )
     if (!probe)
-      throw new Error(
+      issues.add(
+        'UNKNOWN_PROBE',
+        field + '.probeId',
         `${label}: unknown current probe ${ref.probeId}; use the id of the probe that returned the measurement.`
       )
-    if (!hasMeasurement(probe, ref.evidenceId))
-      throw new Error(
+    else if (!hasMeasurement(probe, ref.evidenceId))
+      issues.add(
+        'INVALID_EVIDENCE',
+        field + '.evidenceId',
         `${label}: current probe ${probe.id} did not supply a usable measurement or image with ID ${ref.evidenceId}.`
       )
-    if (!conclusion.evidenceIds.includes(ref.evidenceId))
-      throw new Error(`${label}: include ${ref.evidenceId} in evidenceIds.`)
-    const properties = conclusion.observations
-      .filter((o) => o.evidenceId === ref.evidenceId)
+    if (!conclusion.evidenceIds?.includes(ref.evidenceId))
+      issues.add(
+        'UNCITED_EVIDENCE',
+        field + '.evidenceId',
+        `${label}: include ${ref.evidenceId} in evidenceIds.`
+      )
+    const properties = (conclusion.observations ?? [])
+      .filter((o) => o?.evidenceId === ref.evidenceId)
       .map((o) => o.property)
     if (properties.filter((property) => property === ref.property).length !== 1)
-      throw new Error(
+      issues.add(
+        'PROPERTY_MISMATCH',
+        field + '.property',
         `${label}: property must match exactly one structured observation for ${ref.evidenceId}. Submitted properties: ${JSON.stringify(properties)}.`
       )
   }
   if (outcome === 'likely-fail' && !evidence.length)
-    throw new Error(
+    issues.add(
+      'MISSING_MEASUREMENT',
+      path + '.evidence',
       'Case ' + caseId + ' requires measured evidence of the suspected failure.'
     )
   if (outcome === 'pass' || outcome === 'fail') {
     const missing = keys.filter(
-      (key) => !evidence.some((ref) => ref.key === key)
+      (key) => !evidence.some((ref) => ref?.key === key)
     )
     if (missing.length)
-      throw new Error(
+      issues.add(
+        'MISSING_KEYS',
+        path + '.evidence',
         `Case ${caseId} lacks required evidence: ${missing.join(', ')}.`
       )
   }
+}
+
+export function validateBrowserCases(
+  obligation: VerificationObligation,
+  conclusion: BrowserConclusion,
+  probes: BrowserProbe[],
+  issues: BrowserValidation
+) {
+  const spec = obligation.specification
+  if (!spec) {
+    if (conclusion.caseResults !== undefined)
+      issues.add(
+        'UNEXPECTED_CASES',
+        'caseResults',
+        'Case results require a structured specification.'
+      )
+    return
+  }
+  const results = conclusion.caseResults
+  if (!Array.isArray(results))
+    return issues.add(
+      'MISSING_CASES',
+      'caseResults',
+      'Supply caseResults for ' +
+        obligation.id +
+        ': ' +
+        spec.cases.map((item) => item.id).join(', ')
+    )
+  if (!Array.isArray(conclusion.observations))
+    issues.add(
+      'MISSING_OBSERVATIONS',
+      'observations',
+      'Supply structured observations for the cases.'
+    )
+  const pending = new Set(spec.cases.map((item) => item.id))
+  for (const [index, result] of results.entries()) {
+    const path = `caseResults[${index}]`
+    if (!result) {
+      issues.add('INVALID_CASE', path, 'Supply a case result.')
+      continue
+    }
+    if (!pending.delete(result.caseId))
+      issues.add(
+        'INVALID_CASE',
+        path + '.caseId',
+        'Duplicate or unknown case ' + result.caseId
+      )
+    validateCase(result, spec.evidence, conclusion, probes, issues, path)
+  }
+  if (pending.size)
+    issues.add(
+      'MISSING_CASE',
+      'caseResults',
+      'Missing case results: ' + [...pending].join(', ')
+    )
+  if (
+    pending.size ||
+    results.length !== spec.cases.length ||
+    results.some(
+      (item) =>
+        !item ||
+        !['pass', 'fail', 'likely-fail', 'inconclusive'].includes(item.outcome)
+    )
+  )
+    return
+  const expected = caseOutcome(results.map((item) => item.outcome))
+  if (expected !== conclusion.outcome)
+    issues.add(
+      'CASE_OUTCOME_MISMATCH',
+      'outcome',
+      `Conclusion outcome ${conclusion.outcome} disagrees with case results. Expected ${expected} from ` +
+        results.map((item) => `${item.caseId}=${item.outcome}`).join(', ') +
+        '.'
+    )
 }
 
 export function assertBrowserCases(
@@ -93,29 +207,7 @@ export function assertBrowserCases(
   conclusion: BrowserConclusion,
   probes: BrowserProbe[]
 ) {
-  const spec = obligation.specification
-  if (!spec) {
-    if (conclusion.caseResults !== undefined)
-      throw new Error('Case results require a structured specification.')
-    return
-  }
-  const results = conclusion.caseResults
-  if (!Array.isArray(results))
-    throw new Error('Supply caseResults for ' + obligation.id)
-  if (!Array.isArray(conclusion.observations))
-    throw new Error('Supply structured observations for the cases.')
-  const pending = new Set(spec.cases.map((item) => item.id))
-  for (const result of results) {
-    if (!pending.delete(result.caseId))
-      throw new Error('Duplicate or unknown case ' + result.caseId)
-    validateCase(result, spec.evidence, conclusion, probes)
-  }
-  if (pending.size)
-    throw new Error('Missing case results: ' + [...pending].join(', '))
-  const expected = caseOutcome(results.map(item => item.outcome))
-  if (expected !== conclusion.outcome)
-    throw new Error(
-      `Conclusion outcome ${conclusion.outcome} disagrees with case results. Expected ${expected} from ` +
-      results.map(item => `${item.caseId}=${item.outcome}`).join(', ') + '.'
-    )
+  const issues = new BrowserValidation()
+  validateBrowserCases(obligation, conclusion, probes, issues)
+  issues.assertValid()
 }

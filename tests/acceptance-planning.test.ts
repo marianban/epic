@@ -1,3 +1,5 @@
+import { AcceptanceDraft } from '../pi/extensions/epic/acceptance-draft.ts'
+import { submissionIssues } from '../pi/extensions/epic/submission-diagnostics.ts'
 import { executionInstructions } from '../pi/extensions/epic/verification-runtime.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
@@ -15,6 +17,7 @@ import {
   PlanValidationError,
   parseVerificationPlan,
   scenarioPlanningPrompt,
+  validateSubmittedPlan,
   validateBrowserStep,
   validateVerificationPlan,
 } from '../pi/extensions/epic/verification-plan.ts'
@@ -40,8 +43,7 @@ import { formatEscalationMessage } from '../pi/extensions/epic/epic.ts'
 import type { AgentRunResult } from '../pi/extensions/epic/agents.ts'
 import { browserActionContracts } from '../pi/extensions/epic/verification-contract.ts'
 import {
-  AcceptancePlanSession,
-  acceptancePlanResultKind,
+  type AcceptancePlanContext,
   type AcceptancePlanOutcome,
 } from '../pi/extensions/epic/acceptance-plan-session.ts'
 import { AgentRunFailure } from '../pi/extensions/epic/agent-run-failure.ts'
@@ -93,22 +95,39 @@ const ctx = {
   ui: { notify: () => undefined, setStatus: () => undefined },
 } as unknown as ExtensionContext
 
-function reviewResult(disposition: 'initial' | 'open' | 'resolved' | 'approved') {
+function reviewResult(
+  disposition: 'initial' | 'open' | 'resolved' | 'approved'
+) {
   const approved = disposition === 'approved' || disposition === 'resolved'
   const value = {
     approved,
-    summary: approved ? 'The check directly inspects the host.' : 'Wrong target.',
+    summary: approved
+      ? 'The check directly inspects the host.'
+      : 'Wrong target.',
     inspectedObligationIds: ['task-1:AC1:O1'],
-    reconciliation: disposition === 'initial' || disposition === 'approved' ? [] : [{
-      id: 'F1.1', disposition, evidence: approved ? 'Selector checks the host.' : 'Still checks the footer.',
-    }],
-    findings: approved ? [] : [{
-      id: disposition === 'initial' ? 'new:1' : 'F1.1',
-      obligationId: 'task-1:AC1:O1',
-      problem: 'Wrong selector.',
-      evidence: 'The selector matches the footer.',
-      requiredFix: 'Inspect the game container.',
-    }],
+    reconciliation:
+      disposition === 'initial' || disposition === 'approved'
+        ? []
+        : [
+            {
+              id: 'F1.1',
+              disposition,
+              evidence: approved
+                ? 'Selector checks the host.'
+                : 'Still checks the footer.',
+            },
+          ],
+    findings: approved
+      ? []
+      : [
+          {
+            id: disposition === 'initial' ? 'new:1' : 'F1.1',
+            obligationId: 'task-1:AC1:O1',
+            problem: 'Wrong selector.',
+            evidence: 'The selector matches the footer.',
+            requiredFix: 'Inspect the game container.',
+          },
+        ],
   }
   return {
     role: 'verification-plan-reviewer',
@@ -158,6 +177,7 @@ async function fixture(
   state.planApproved = true
   const store = new VerificationStore(taskVerificationPath(state), clock)
   const prompts: string[] = []
+  const contexts: AcceptancePlanContext[] = []
   const reviews: AgentRunResult[] = []
   const reviewPrompts: string[] = []
   const allowances: number[] = []
@@ -171,10 +191,23 @@ async function fixture(
       timer,
       runAgentActor: async (options) => {
         if (options.role === 'verification-plan-reviewer') {
-          assert.equal(options.profile.systemPromptPath, '.pi/agents/verification-plan-reviewer.md')
-          assert.deepEqual(options.profile.tools, ['read', 'grep', 'find', 'ls'])
+          assert.equal(
+            options.profile.systemPromptPath,
+            '.pi/agents/verification-plan-reviewer.md'
+          )
+          assert.deepEqual(options.profile.tools, [
+            'read',
+            'grep',
+            'find',
+            'ls',
+          ])
           assert.equal(options.submission?.kind, 'acceptance_plan_review')
-          assert.deepEqual(options.submission.scope, JSON.parse(options.prompt.slice(options.prompt.lastIndexOf('\n') + 1)).scope)
+          assert.deepEqual(
+            options.submission.scope,
+            JSON.parse(
+              options.prompt.slice(options.prompt.lastIndexOf('\n') + 1)
+            ).scope
+          )
           assert.deepEqual(options.submission.scope.ids, ['task-1:AC1:O1'])
           assert.equal(options.profile.readOnly, true)
           assert.equal(options.bridge, undefined)
@@ -190,7 +223,7 @@ async function fixture(
         prompts.push(options.prompt)
         assert.ok(options.acceptancePlan)
         allowances.push(options.acceptancePlan.maxSubmissions)
-        const session = new AcceptancePlanSession(options.acceptancePlan)
+        contexts.push(options.acceptancePlan)
         let response = responses.shift()
         assert.notEqual(
           response,
@@ -200,6 +233,7 @@ async function fixture(
         if (response instanceof Error) throw response
         let acceptancePlan: AcceptancePlanOutcome | undefined
         if (typeof response === 'string') {
+          acceptancePlan = { submissions: [], exhausted: false }
           while (typeof response === 'string') {
             let args: unknown
             try {
@@ -207,34 +241,26 @@ async function fixture(
             } catch {
               args = {}
             }
-            const id = `call-${session.snapshot().submissions.length + 1}`
-            session.observe({
-              type: 'tool_execution_start',
-              toolName: 'submit_acceptance_plan',
-              toolCallId: id,
-              args,
-            })
-            let result: unknown
-            let isError = false
+            // Model planner outcomes here. The Pi integration tests exercise the actual edit protocol.
+            const outcome: AcceptancePlanOutcome = acceptancePlan
+            const callId = 'call-' + (outcome.submissions.length + 1)
             try {
-              result = {
-                details: {
-                  kind: acceptancePlanResultKind,
-                  plan: session.validate(args),
-                },
-              }
-            } catch {
-              result = { details: {} }
-              isError = true
+              outcome.plan = validateSubmittedPlan(
+                args,
+                options.acceptancePlan.criteria,
+                options.acceptancePlan.criterionVersion,
+                options.acceptancePlan.scenarioVersion
+              )
+              outcome.submissions.push({ callId, accepted: true, issues: [] })
+              delete outcome.lastRejection
+            } catch (error) {
+              const issues = submissionIssues(error, args)
+              outcome.submissions.push({ callId, accepted: false, issues })
+              outcome.lastRejection = { args, issues }
+              outcome.exhausted =
+                outcome.submissions.length ===
+                options.acceptancePlan.maxSubmissions
             }
-            session.observe({
-              type: 'tool_execution_end',
-              toolName: 'submit_acceptance_plan',
-              toolCallId: id,
-              result,
-              isError,
-            })
-            const outcome = session.snapshot()
             const submission = outcome.submissions.at(-1)
             assert.ok(submission)
             await options.onPlanSubmission?.(
@@ -245,7 +271,7 @@ async function fixture(
                 `verification-planner-${prompts.length}.stdout.log`
               )
             )
-            if (session.terminal) break
+            if (outcome.plan || outcome.exhausted) break
             response = responses.shift()
             assert.equal(
               typeof response,
@@ -253,13 +279,15 @@ async function fixture(
               'Expected a correction within the same invocation'
             )
           }
-          acceptancePlan = session.finish()
         }
         return {
           role: 'verification-planner',
           exitCode: 0,
           output: '',
-          acceptancePlan: acceptancePlan ?? session.finish(),
+          acceptancePlan: acceptancePlan ?? {
+            submissions: [],
+            exhausted: false,
+          },
           stderr: '',
           stdoutLogPath: path.join(
             root,
@@ -302,37 +330,35 @@ async function fixture(
     reviewPrompts,
     allowances,
     work,
+    contexts,
     responses,
   }
 }
 
-test('planner contract includes valid full-plan, method, and browser action examples', () => {
-  const prompt = scenarioPlanningPrompt(criteria, 1, 1)
+test('planner contract includes valid draft edits and browser action examples', () => {
+  const prompt = scenarioPlanningPrompt(criteria)
   assert.ok(prompt.includes(executionInstructions))
   assert.match(prompt, /validate_verification_checks/)
   assert.match(prompt, /fs.readFile requires a callback/)
   assert.match(prompt, /inspect must return literal true/)
-  const exampleLine = prompt
-    .split('\n')
-    .find((line) => line.startsWith('Complete example'))
-  assert.ok(exampleLine)
-  const example = parseVerificationPlan(
-    exampleLine.slice(exampleLine.indexOf(': ') + 2)
-  ) as VerificationPlan
-  validateVerificationPlan(example, example.criteria, 1)
+  assert.doesNotMatch(prompt, /Complete example|criterionVersion/)
+  assert.match(prompt, /replace_obligation/)
   const methodsLine = prompt
     .split('\n')
     .find((line) => line.startsWith('Method examples'))
   assert.ok(methodsLine)
   const methods = JSON.parse(
     methodsLine.slice(methodsLine.indexOf(': ') + 2)
-  ) as VerificationPlan['obligations']
+  ) as Record<string, unknown>[]
+  const draft = new AcceptanceDraft({
+    criteria: [{ id: 'example:AC1', text: 'Example' }],
+    criterionVersion: 1,
+    scenarioVersion: 1,
+    maxSubmissions: 1,
+  })
   for (const obligation of methods)
-    validateVerificationPlan(
-      { ...example, obligations: [obligation] },
-      example.criteria,
-      1
-    )
+    draft.prepare('add_obligation', obligation).commit()
+  const plan = draft.submit({})
   const stepsLine = prompt
     .split('\n')
     .find((line) => line.startsWith('Browser step examples'))
@@ -349,19 +375,30 @@ test('planner contract includes valid full-plan, method, and browser action exam
     expectedActions.sort()
   )
   assert.match(prompt, /independently decidable assertion/)
-  assert.match(prompt, /Omit viewportBounds unless/)
+  assert.match(prompt, /explicit viewport containment/)
   assert.match(prompt, /single pass rule/)
-  const browserMethod = methods.find(
+  const browserMethod = plan.obligations.find(
     (method) => method.method === 'agent_browser'
   )
   assert.ok(browserMethod)
   assert.equal(Object.hasOwn(browserMethod, 'steps'), false)
   assert.equal(Object.hasOwn(browserMethod, 'viewportBounds'), false)
-  assert.deepEqual(browserMethod.specification?.cases.map(c => c.id), ['desktop', 'mobile'])
+  assert.deepEqual(
+    browserMethod.specification?.cases.map((c) => c.id),
+    ['case-1', 'case-2']
+  )
   assert.ok(browserMethod.specification)
-  assert.match(browserMethod.specification.procedure[0], /two consecutive frames/)
+  assert.match(
+    browserMethod.specification.procedure[0],
+    /two consecutive frames/
+  )
   assert.match(browserMethod.expected, /viewportWidth .*<= 2 CSS pixels/)
-  assert.deepEqual(browserMethod.specification?.evidence, ['actualViewport', 'firstBounds', 'secondBounds', 'offsetPx'])
+  assert.deepEqual(browserMethod.specification?.evidence, [
+    'actualViewport',
+    'firstBounds',
+    'secondBounds',
+    'offsetPx',
+  ])
   assert.match(prompt, /"action":"inspect","expression"/)
   assert.match(prompt, /Call submit_acceptance_plan/)
 })
@@ -458,7 +495,10 @@ test('semantic review returns defects to the planner and only freezes the approv
   assert.deepEqual(f.allowances, [5, 3])
   for (const prompt of f.reviewPrompts) {
     assert.match(prompt, /Reject only material defects/)
-    assert.match(prompt, /Exclude speculative edge cases, preferences and extra requirements/)
+    assert.match(
+      prompt,
+      /Exclude speculative edge cases, preferences and extra requirements/
+    )
     assert.match(prompt, /all identifiable blockers/)
   }
   assert.match(f.reviewPrompts[0], /Create host/)
@@ -533,16 +573,27 @@ test('resume after final rejection restores the candidate and resets submission 
   assert.match(f.prompts[1], /F1\.1/)
   assert.match(f.reviewPrompts[1], /Revision review/)
   const events = await loadEpicEvents(f.state)
-  const batches = events.filter(e => e.type === 'acceptance_plan_batch_started')
-  assert.deepEqual(batches.map(e => [e.payload.attempt, e.payload.revision]), [[0, 1], [0, 2]])
+  const batches = events.filter(
+    (e) => e.type === 'acceptance_plan_batch_started'
+  )
+  assert.deepEqual(
+    batches.map((e) => [e.payload.attempt, e.payload.revision]),
+    [
+      [0, 1],
+      [0, 2],
+    ]
+  )
   assert.notEqual(batches[0].payload.batchId, batches[1].payload.batchId)
   const record = await f.store.read()
   assert.equal(record.pendingReview, undefined)
-  assert.deepEqual(record.plans.map(entry => entry.plan), [validPlan()])
+  assert.deepEqual(
+    record.plans.map((entry) => entry.plan),
+    [validPlan()]
+  )
   assert.equal(f.work.implement, 1)
 })
 
-test('resumed review retains resolved evidence and stable IDs through a later local failure', async t => {
+test('resumed review retains resolved evidence and stable IDs through a later local failure', async (t) => {
   const plan = JSON.stringify(validPlan())
   const f = await fixture(t, [plan, plan, malformedPlan(), plan])
   f.state.maxAcceptancePlanRepairs = 0
@@ -551,35 +602,51 @@ test('resumed review retains resolved evidence and stable IDs through a later lo
     problem: 'Missing visibility assertion.',
     justification: 'The changed selector also matches hidden hosts.',
   }
-  f.reviews.push(rejection, {
-    ...rejection,
-    submission: {
-      kind: 'acceptance_plan_review',
-      value: {
-        ...rejection.submission.value,
-        findings: [another],
-        reconciliation: resolved.submission.value.reconciliation,
+  f.reviews.push(
+    rejection,
+    {
+      ...rejection,
+      submission: {
+        kind: 'acceptance_plan_review',
+        value: {
+          ...rejection.submission.value,
+          findings: [another],
+          reconciliation: resolved.submission.value.reconciliation,
+        },
       },
     },
-  }, {
-    ...resolved,
-    submission: {
-      kind: 'acceptance_plan_review',
-      value: {
-        ...resolved.submission.value,
-        reconciliation: [{ id: 'F2.1', disposition: 'resolved', evidence: 'Visibility checked.' }],
+    {
+      ...resolved,
+      submission: {
+        kind: 'acceptance_plan_review',
+        value: {
+          ...resolved.submission.value,
+          reconciliation: [
+            {
+              id: 'F2.1',
+              disposition: 'resolved',
+              evidence: 'Visibility checked.',
+            },
+          ],
+        },
       },
-    },
-  })
+    }
+  )
   for (let i = 0; i < 3; i++)
-    await assert.rejects(f.services.prepareVerification(f.state), AcceptancePlanningError)
+    await assert.rejects(
+      f.services.prepareVerification(f.state),
+      AcceptancePlanningError
+    )
   const record = await f.store.read()
   assert.equal(record.pendingReview?.revision, 3)
   assert.deepEqual(record.plans, [])
   assert.equal(record.plan, undefined)
   await f.services.prepareVerification(f.state)
-  assert.ok(f.prompts[3].includes(malformedPlan()))
-  assert.ok(f.prompts[3].includes(JSON.stringify(record.pendingCorrection?.issues)))
+  assert.ok(!f.prompts[3].includes(malformedPlan()))
+  assert.deepEqual(f.contexts[3].draft, record.pendingReview?.previous?.plan)
+  assert.ok(
+    f.prompts[3].includes(JSON.stringify(record.pendingCorrection?.issues))
+  )
   assert.equal((await f.store.read()).pendingCorrection, undefined)
   assert.match(f.prompts[3], /Selector checks the host/)
   assert.match(f.prompts[3], /Missing visibility assertion/)
@@ -591,30 +658,45 @@ test('resumed review retains resolved evidence and stable IDs through a later lo
   assert.equal((await f.store.read()).pendingReview, undefined)
 })
 
-test('a stale correction stops retry before invoking the planner', async t => {
+test('a stale correction stops retry before invoking the planner', async (t) => {
   const f = await fixture(t, [malformedPlan()])
   f.state.maxAcceptancePlanRepairs = 0
-  await assert.rejects(f.services.prepareVerification(f.state), AcceptancePlanningError)
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    AcceptancePlanningError
+  )
   const record = await f.store.read()
   assert.ok(record.pendingCorrection)
   record.pendingCorrection.scenarioVersion++
   await f.store.write(record)
-  await assert.rejects(f.services.prepareVerification(f.state), /stale pending acceptance correction/)
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    /stale pending acceptance correction/
+  )
   assert.equal(f.prompts.length, 1)
 })
 
-test('stale or corrupt pending reviews stop before another planner invocation', async t => {
+test('stale or corrupt pending reviews stop before another planner invocation', async (t) => {
   const f = await fixture(t, [JSON.stringify(validPlan())])
   f.state.maxAcceptancePlanRepairs = 0
   f.reviews.push(rejection)
-  await assert.rejects(f.services.prepareVerification(f.state), /Wrong selector/)
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    /Wrong selector/
+  )
   const record = await f.store.read()
   assert.ok(record.pendingReview?.previous)
   await f.store.write({ ...record, criterionVersion: 2 })
-  await assert.rejects(f.services.prepareVerification(f.state), /frozen criterion version/)
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    /frozen criterion version/
+  )
   record.pendingReview.previous.review.findings[0].id = 'F2.1'
   await f.store.write(record)
-  await assert.rejects(f.services.prepareVerification(f.state), /Invalid pending acceptance finding ID/)
+  await assert.rejects(
+    f.services.prepareVerification(f.state),
+    /Invalid pending acceptance finding ID/
+  )
   assert.equal(f.prompts.length, 1)
 })
 
@@ -660,30 +742,41 @@ test('missing, incomplete, contradictory and failed reviews cannot approve a pla
   assert.equal(f.reviewPrompts.length, 4)
 })
 
-test('syntax rejections retain IDs and diagnostics in one counted submission', async t => {
+test('syntax rejections retain IDs and diagnostics in one counted submission', async (t) => {
   const bad = {
     ...validPlan(),
     obligations: [
       { kind: 'node', source: 'return (' },
       { kind: 'shell', commandProtocol: 'verdict-v1', command: 'if true' },
     ].map((execution) => ({
-      id: execution.kind, execution, method: 'static',
-      criterionId: criteria[0].id, expected: criteria[0].text,
+      id: execution.kind,
+      execution,
+      method: 'static',
+      criterionId: criteria[0].id,
+      expected: criteria[0].text,
     })),
   }
   const f = await fixture(t, [JSON.stringify(bad), JSON.stringify(validPlan())])
   await f.services.prepareVerification(f.state)
   const events = await loadEpicEvents(f.state)
-  const rejected = events.filter(e => e.type === 'acceptance_plan_attempt_rejected')
+  const rejected = events.filter(
+    (e) => e.type === 'acceptance_plan_attempt_rejected'
+  )
   assert.equal(rejected.length, 1)
   assert.equal(rejected[0].payload.attempt, 1)
-  assert.equal(events.find(e => e.type === 'acceptance_plan_accepted')?.payload.attempt, 2)
+  assert.equal(
+    events.find((e) => e.type === 'acceptance_plan_accepted')?.payload.attempt,
+    2
+  )
   assert.equal(f.prompts.length, 1)
   const issues = rejected[0].payload.issues as PlanValidationError['issues']
-  assert.deepEqual(issues.map(i => [i.path, i.code]), [
-    ['obligations[0].execution.source', 'invalid_javascript'],
-    ['obligations[1].execution.command', 'invalid_shell_syntax'],
-  ])
+  assert.deepEqual(
+    issues.map((i) => [i.path, i.code]),
+    [
+      ['obligations[0].execution.source', 'invalid_javascript'],
+      ['obligations[1].execution.command', 'invalid_shell_syntax'],
+    ]
+  )
   assert.match(issues[0].message, /Check node: .*Expected a valid async/)
   assert.match(issues[1].message, /Check shell: .*Expected a complete/)
 })
@@ -696,7 +789,7 @@ test('invalid submissions receive corrections within one planner invocation', as
   ])
   await f.services.prepareVerification(f.state)
   assert.equal(f.prompts.length, 1)
-  for (const prompt of f.prompts) assert.match(prompt, /Complete example/)
+  for (const prompt of f.prompts) assert.match(prompt, /add_obligation/)
   const events = await loadEpicEvents(f.state)
   const planning = events.filter((event) =>
     event.type.startsWith('acceptance_plan_')
@@ -745,7 +838,10 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
   assert.equal(record.deadline, undefined)
   const draft = record.pendingCorrection
   assert.ok(draft)
-  assert.deepEqual(draft.args, JSON.parse(malformedPlan().replace('#game-container', '#latest-draft')))
+  assert.deepEqual(
+    draft.args,
+    JSON.parse(malformedPlan().replace('#game-container', '#latest-draft'))
+  )
   assert.ok(draft.issues.length)
   const approvedAt = failed.context.domain.taskApprovedAt
   f.actor.send({ type: 'EPIC.RESUME' })
@@ -753,7 +849,7 @@ test('exhaustion pauses before implementation; explicit resume starts a fresh ba
     timeout: 2_000,
   })
   assert.deepEqual(JSON.parse(f.prompts[1].split('\n').at(-1) ?? ''), {
-    args: draft.args,
+    obligations: [],
     issues: draft.issues,
   })
   assert.equal((await f.store.read()).pendingCorrection, undefined)
@@ -804,7 +900,10 @@ test('review history follows only the last reviewed candidate across retries and
   const reviews = f.reviewPrompts.map((prompt) =>
     JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
   )
-  assert.deepEqual(reviews.map((r) => r.revision), [1, 2, 3])
+  assert.deepEqual(
+    reviews.map((r) => r.revision),
+    [1, 2, 3]
+  )
   assert.equal(reviews[0].previous, undefined)
   assert.deepEqual(reviews[1].previous, {
     plan: JSON.parse(first),
@@ -819,6 +918,23 @@ test('review history follows only the last reviewed candidate across retries and
   })
   assert.deepEqual(reviews[2].plan, validPlan())
   assert.doesNotMatch(f.reviewPrompts[2], /#footer/)
+})
+
+test('partial edits survive an omitted submission without spending a repair', async (t) => {
+  const draft = {
+    ...validPlan(),
+    fileHints: { new: ['page.html'] },
+    obligations: [],
+  }
+  const f = await fixture(t, [
+    { acceptancePlan: { draft, submissions: [], exhausted: false } },
+    JSON.stringify(validPlan()),
+  ])
+  await f.services.prepareVerification(f.state)
+  assert.deepEqual(f.contexts[1].draft, draft)
+  assert.match(f.prompts[1], /page.html/)
+  assert.deepEqual(f.allowances, [5, 5])
+  assert.equal((await f.store.read()).pendingCorrection, undefined)
 })
 
 test('missing submission retries with feedback and preserves the full repair allowance', async (t) => {

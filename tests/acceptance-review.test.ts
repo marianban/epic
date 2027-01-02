@@ -72,6 +72,9 @@ test('review challenges a step-free parent-relative check against viewport cente
     'review', async (prompt) => {
       assert.ok(prompt.includes(executionInstructions))
       assert.ok(prompt.includes(JSON.stringify(candidate)))
+      assert.match(prompt, /Do not prescribe fields/)
+      assert.match(prompt, /Never require a second specification/)
+      assert.match(prompt, /Do not add tolerances/)
       assert.match(prompt, /observable target.*inputs.*readiness.*measurement conditions.*pass rule.*evidence/)
       assert.match(prompt, /broken implementation.*shifted parent.*backing width/)
       assert.match(prompt, /installation receipt.*command evidence/)

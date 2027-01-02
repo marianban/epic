@@ -3,10 +3,7 @@ import {
   validationInstructions,
 } from './verification-runtime.ts'
 import { renderPrompt } from './prompt-template.ts'
-import type {
-  ApprovedCriterion,
-  VerificationPlan,
-} from './verification-contract.ts'
+import type { ApprovedCriterion } from './verification-contract.ts'
 import { browserActionContracts } from './verification-contract.ts'
 
 function requiredJsonExample(file: string, assertion: string) {
@@ -24,45 +21,14 @@ catch (error) {
 ${assertion}`
 }
 
-export function scenarioPlanningPrompt(
-  criteria: ApprovedCriterion[],
-  criterionVersion: number,
-  scenarioVersion: number
-): string {
-  const example: VerificationPlan = {
-    version: 1,
-    criterionVersion: 1,
-    fileHints: {
-      changed: ['src/counter.js'],
-      unchanged: ['src/layout.js'],
-      new: ['tests/counter.test.js'],
-    },
-    criteria: [
-      { id: 'example:AC1', text: 'The counter increments when clicked.' },
-    ],
-    obligations: [
-      {
-        id: 'example:AC1:O1',
-        criterionId: 'example:AC1',
-        expected: 'Counter shows 1 after one click.',
-        method: 'automated',
-        steps: [
-          { action: 'click', selector: '#increment', value: '' },
-          { action: 'text', selector: '#count', value: '1' },
-        ],
-      },
-    ],
-  }
+export function scenarioPlanningPrompt(criteria: ApprovedCriterion[]): string {
   const methods = [
     {
-      id: 'example:AC1:O6',
       criterionId: 'example:AC1',
       expected: 'All changes are relevant to the task.',
       method: 'project_changes',
-      changeCheck: 'scope',
     },
     {
-      id: 'example:AC1:O1',
       criterionId: 'example:AC1',
       expected: 'The counter starts at zero.',
       method: 'automated',
@@ -75,20 +41,20 @@ export function scenarioPlanningPrompt(
       },
     },
     {
-      id: 'example:AC1:O2',
       criterionId: 'example:AC1',
-      expected: 'In every case abs(left + width / 2 - viewportWidth / 2) <= 2 CSS pixels.',
-      specification: {
-        target: 'Rendered game canvas',
-        setup: 'Start each case at 1024×768 and wait for the playable scene.',
-        cases: [{ id: 'desktop', input: 'Resize to 1280×720' }, { id: 'mobile', input: 'Resize to 375×667' }],
-        procedure: ['Wait for identical rendered bounds on two consecutive frames.', 'Compute the absolute horizontal offset from the actual viewport center in CSS pixels.'],
-        evidence: ['actualViewport', 'firstBounds', 'secondBounds', 'offsetPx'],
-      },
+      expected:
+        'In every case abs(left + width / 2 - viewportWidth / 2) <= 2 CSS pixels.',
+      target: 'Rendered panel',
+      setup: 'Start each case at 1024×768 and wait for the panel to appear.',
+      cases: ['Resize to 1280×720', 'Resize to 375×667'],
+      procedure: [
+        'Wait for identical rendered bounds on two consecutive frames.',
+        'Compute the absolute horizontal offset from the actual viewport center in CSS pixels.',
+      ],
+      evidence: ['actualViewport', 'firstBounds', 'secondBounds', 'offsetPx'],
       method: 'agent_browser',
     },
     {
-      id: 'example:AC1:O3',
       criterionId: 'example:AC1',
       expected: 'Package declares a build script.',
       method: 'static',
@@ -101,16 +67,14 @@ export function scenarioPlanningPrompt(
       },
     },
     {
-      id: 'example:AC1:O7',
       criterionId: 'example:AC1',
       method: 'source_review',
-      expected: 'Both initial positions derive from active scene dimensions.',
+      expected: 'Both initial positions derive from the container dimensions.',
       question:
-        'Trace Scale Manager dimensions through any helpers to both paddle and ball placement.',
-      pathHints: ['src/GameScene.js'],
+        'Trace container dimensions through any helpers to both initial positions.',
+      pathHints: ['src/layout.js'],
     },
     {
-      id: 'example:AC1:O4',
       criterionId: 'example:AC1',
       expected: 'Appearance matches the subjective design.',
       method: 'human_only',
@@ -124,10 +88,7 @@ export function scenarioPlanningPrompt(
   return renderPrompt('verification-planner', {
     executionInstructions,
     validationInstructions,
-    scenarioVersion: String(scenarioVersion),
-    criterionVersion: String(criterionVersion),
     criteria: JSON.stringify(criteria),
-    example: JSON.stringify(example),
     methodExamples: JSON.stringify(methods),
     stepExamples: JSON.stringify(steps),
   })

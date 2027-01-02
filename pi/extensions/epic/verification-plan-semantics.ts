@@ -73,6 +73,7 @@ export function planSemanticIssues(
   criteria: ApprovedCriterion[],
   criterionVersion: number,
   scenarioVersion: number | undefined,
+  requireCoverage: boolean,
   usable: FieldUsable
 ): PlanValidationIssue[] {
   const issues: PlanValidationIssue[] = []
@@ -279,7 +280,7 @@ export function planSemanticIssues(
       add(`${prefix}.reason`, 'invalid_string', 'expected a non-empty reason')
   })
   // An invalid/missing reference might cover a criterion after correction.
-  if (coverageKnown)
+  if (requireCoverage && coverageKnown)
     for (const criterion of criteria)
       if (!covered.has(criterion.id))
         add(

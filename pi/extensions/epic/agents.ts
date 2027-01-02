@@ -30,6 +30,7 @@ import {
 import { redactSecrets } from './tools.ts'
 import { wrapSandboxedInvocation, wrapSourceReviewInvocation } from './execution-sandbox.ts'
 import { stripProtocolImageData } from './agent-image-log.ts'
+import { draftToolNames } from './acceptance-draft.ts'
 import {
   acceptancePlanToolName,
   validateAcceptancePlanContext,
@@ -380,7 +381,8 @@ export async function runAgent(
     systemPrompt +=
       '\n\nMandatory final action overriding any conflicting output instructions above. Call ' +
       toolName +
-      ' alone with the complete structured result. Correct validation errors in this session. Assistant text cannot submit the result.'
+      (options.acceptancePlan ? ' alone with {} after editing the draft.' : ' alone with the complete structured result.') +
+      ' Correct validation errors in this session. Assistant text cannot submit the result.'
   // The guard belongs to the loaded extension package, not necessarily to the
   // target repository. This allows `pi -e /path/to/epic/index.ts` to run
   // against an otherwise empty repository.
@@ -411,6 +413,7 @@ export async function runAgent(
       ),
       'inspect_project_changes',
       ...(sourceReview ? [] : [shellValidationToolName, checkToolName]),
+      ...(options.acceptancePlan ? draftToolNames : []),
       ...(toolName ? [toolName] : []),
       ...(options.bridge
         ? ['browser_verify', 'browser_video_frames', ...conclusionTools.map(tool => tool.name)]

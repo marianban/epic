@@ -144,7 +144,7 @@ test('planner invocation collects a successful tool-only submission after a prov
       assert.match(invocation, /acceptance-planner-tools.ts/)
       assert.match(invocation, /inspect_project_changes/)
       assert.match(invocation, /validate_shell_command/)
-      assert.match(invocation, /submit_acceptance_plan/)
+      assert.match(invocation, /add_obligation,replace_obligation,remove_obligation,set_file_hints,submit_acceptance_plan/)
       return quoteProcessInvocation(process.execPath, [
         '-e',
         `
@@ -154,8 +154,8 @@ test('planner invocation collects a successful tool-only submission after a prov
       const emit = x => console.log(JSON.stringify(x));
       emit({type:'message_end',message:{role:'assistant',content:[],stopReason:'error',errorMessage:'429 rate limit'}});
       emit({type:'auto_retry_end',success:true,attempt:1});
-      emit({type:'message_end',message:{role:'assistant',content:[{type:'toolCall',id:'call',name:'submit_acceptance_plan',arguments:plan}],stopReason:'toolUse'}});
-      emit({type:'tool_execution_start',toolName:'submit_acceptance_plan',toolCallId:'call',args:plan});
+      emit({type:'message_end',message:{role:'assistant',content:[{type:'toolCall',id:'call',name:'submit_acceptance_plan',arguments:{}}],stopReason:'toolUse'}});
+      emit({type:'tool_execution_start',toolName:'submit_acceptance_plan',toolCallId:'call',args:{}});
       emit({type:'tool_execution_end',toolName:'submit_acceptance_plan',toolCallId:'call',isError:false,result:{details:{kind:'acceptance_plan_submission',plan}}});
     `,
       ])

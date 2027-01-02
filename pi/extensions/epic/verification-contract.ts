@@ -142,6 +142,14 @@ export const executionSchema = union([
   obj({ kind: lit('shell'), command: text, commandProtocol: lit('verdict-v1') }),
 ])
 export type VerificationExecution = Static<typeof executionSchema>
+export const viewportBoundsSchema = obj({
+  viewports: arr(obj({ width: integer(1), height: integer(1) }), { minItems: 1, uniqueItems: true }),
+  readiness: text,
+  stabilization: text,
+  observationMs: integer(1),
+  tolerancePx: num({ minimum: 0 }),
+  temporaryOverflow: oneOf(['allowed', 'forbidden']),
+})
 export const verificationObligationSchema = obj(
   {
     id: text,
@@ -157,14 +165,7 @@ export const verificationObligationSchema = obj(
       procedure: arr(text, { minItems: 1 }),
       evidence: arr(text, { minItems: 1, uniqueItems: true }),
     })),
-    viewportBounds: opt(obj({
-      viewports: arr(obj({ width: integer(1), height: integer(1) }), { minItems: 1, uniqueItems: true }),
-      readiness: text,
-      stabilization: text,
-      observationMs: integer(1),
-      tolerancePx: num({ minimum: 0 }),
-      temporaryOverflow: oneOf(['allowed', 'forbidden']),
-    })),
+    viewportBounds: opt(viewportBoundsSchema),
     question: opt(text),
     pathHints: opt(arr(text, { minItems: 1, uniqueItems: true })),
     steps: opt(arr(browserStepSchema, { minItems: 1 })),
@@ -173,12 +174,13 @@ export const verificationObligationSchema = obj(
   { open: true }
 )
 const hintedPaths = opt(arr(text, { uniqueItems: true }))
+export const fileHintsSchema = obj({ changed: hintedPaths, unchanged: hintedPaths, new: hintedPaths })
 export const verificationPlanSchema = obj(
   {
     version: integer(1),
     criterionVersion: integer(1),
     criteria: arr(criterionSchema),
-    fileHints: opt(obj({ changed: hintedPaths, unchanged: hintedPaths, new: hintedPaths })),
+    fileHints: opt(fileHintsSchema),
     obligations: arr(verificationObligationSchema),
   },
   { open: true }

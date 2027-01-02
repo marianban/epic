@@ -1,3 +1,4 @@
+import { BrowserValidationError } from './browser-validation.ts'
 import { currentBrowserProbes, collectMeasurements, type BrowserJudgment } from './browser-measurements.ts'
 import { browserActionOperation } from './browser-action.ts'
 import { createServer } from 'node:http'
@@ -150,6 +151,12 @@ export async function openBrowserBridge(
       }
     } catch (error) {
       if (response.destroyed) return
+      if (error instanceof BrowserValidationError) {
+        response.writeHead(400, { 'content-type': 'application/json' }).end(
+          JSON.stringify({ accepted: false, issues: error.issues })
+        )
+        return
+      }
       response.writeHead(400).end(
         JSON.stringify({
           error: error instanceof Error ? error.message : String(error),

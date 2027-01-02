@@ -34,8 +34,13 @@ export default function verifierTools(pi: ExtensionAPI): void {
         throw new Error(`Browser bridge: ${error.message}: ${error.cause.message}`, { cause: error })
       throw error
     })
-    if (!response.ok)
-      throw new Error(`Browser verification failed: ${await response.text()}`)
+    if (!response.ok) {
+      const body = await response.text()
+      // Keep the entire issue list machine-readable in the failed tool result.
+      if (response.status === 400 && response.headers.get('content-type') === 'application/json')
+        throw new Error(body)
+      throw new Error(`Browser verification failed: ${body}`)
+    }
     return response.json() as Promise<unknown>
   }
   const probeOutput = (result: BrowserProbeResponse) => ({

@@ -1,12 +1,16 @@
-import type { EvidenceOutcome, SuspectedFailure, HumanReviewReport } from './verification-types.ts'
+import type {
+  EvidenceOutcome,
+  SuspectedFailure,
+  HumanReviewReport,
+} from './verification-types.ts'
 
-export function assertSuspectedFailure(
+export function suspectedFailureProblem(
   outcome: EvidenceOutcome,
   value: SuspectedFailure | undefined
-): void {
+): string | undefined {
   if (outcome !== 'likely-fail') {
     if (value !== undefined)
-      throw new Error(`Only likely-fail evidence may include suspectedFailure. Remove suspectedFailure for outcome ${outcome}.`)
+      return `Only likely-fail evidence may include suspectedFailure. Remove suspectedFailure for outcome ${outcome}.`
     return
   }
   if (
@@ -15,7 +19,15 @@ export function assertSuspectedFailure(
       (field) => typeof field !== 'string' || !field.trim()
     )
   )
-    throw new Error('Likely-fail requires suspectedFailure with contradiction, uncertainty, and confirmationCheck.')
+    return 'Likely-fail requires suspectedFailure with contradiction, uncertainty, and confirmationCheck.'
+}
+
+export function assertSuspectedFailure(
+  outcome: EvidenceOutcome,
+  value: SuspectedFailure | undefined
+): void {
+  const problem = suspectedFailureProblem(outcome, value)
+  if (problem) throw new Error(problem)
 }
 
 export function hasLikelyFailure(report: HumanReviewReport): boolean {

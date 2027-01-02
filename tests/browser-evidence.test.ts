@@ -1,3 +1,4 @@
+import { BrowserValidationError } from '../pi/extensions/epic/browser-validation.ts'
 import { collectMeasurements, validateMeasurement } from '../pi/extensions/epic/browser-measurements.ts'
 import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
@@ -779,4 +780,63 @@ test('measurement coverage is per case and never infers a mixed outcome', async 
     { caseId: 'desktop', outcome: 'pass' }, { caseId: 'mobile', outcome: 'inconclusive', gap: 'No touch input' },
   ] } })
   assert.deepEqual(result.conclusion?.caseResults?.map(c => c.evidence.length), [2, 0])
+})
+
+
+test('explicit conclusions report independent citation, case and review issues before writing evidence', async t => {
+  const f = await fixture(t)
+  f.options.obligation.specification = {
+    target: 'Paddle', setup: 'Ready', procedure: ['Track motion'], evidence: ['x'],
+    cases: [{ id: 'desktop', input: 'Right' }, { id: 'mobile', input: 'Touch' }],
+  }
+  const submission: BrowserConclusion = {
+    ...f.conclusion, explanation: '', evidenceIds: ['before', 'stale'],
+    selfCheck: { ...f.conclusion.selfCheck, reasoning: '', wouldPassIfBroken: true },
+    caseResults: [
+      { caseId: 'desktop', outcome: 'pass', evidence: [
+        { key: 'y', probeId: 'unknown', evidenceId: 'before', property: 'y' },
+        { key: 'x', probeId: 'probe', evidenceId: 'after', property: 'x' },
+      ] },
+      { caseId: 'mobile', outcome: 'pass', evidence: [] },
+    ],
+  }
+  await assert.rejects(f.conclude(submission), error => {
+    assert.ok(error instanceof BrowserValidationError)
+    const paths = new Map(error.issues.map(issue => [issue.code, issue.path]))
+    assert.equal(paths.get('MISSING_EXPLANATION'), 'explanation')
+    assert.equal(paths.get('INVALID_REFERENCE'), 'evidenceIds')
+    assert.equal(paths.get('UNKNOWN_PROBE'), 'caseResults[0].evidence[0].probeId')
+    assert.equal(paths.get('UNKNOWN_KEY'), 'caseResults[0].evidence[0].key')
+    assert.equal(paths.get('PROPERTY_MISMATCH'), 'caseResults[0].evidence[0].property')
+    assert.equal(paths.get('UNCITED_EVIDENCE'), 'caseResults[0].evidence[1].evidenceId')
+    assert.equal(paths.get('MISSING_KEYS'), 'caseResults[1].evidence')
+    assert.equal(paths.get('INVALID_SELF_CHECK'), 'selfCheck')
+    assert.equal(paths.get('NON_DISCRIMINATING_PROBE'), 'selfCheck.wouldPassIfBroken')
+    assert.ok(error.issues.every(issue => issue.message.length))
+    return true
+  })
+  assert.deepEqual(await fs.readdir(f.root), ['probe.json'])
+})
+
+test('automatic conclusions collect measurement and viewport gaps alongside judgment errors', async t => {
+  const f = await fixture(t)
+  f.options.obligation.viewportBounds = {
+    viewports: [{ width: 360, height: 640 }, { width: 1280, height: 720 }],
+    readiness: 'Ready', stabilization: 'Two frames', observationMs: 20,
+    tolerancePx: 1, temporaryOverflow: 'allowed',
+  }
+  await assert.rejects(concludeBrowserProbe({
+    ...f.options, conclusion: {
+      ...f.conclusion, observations: undefined, evidenceIds: undefined,
+      basis: 'observations', temporalComparison: undefined, gap: 'blocked',
+    },
+  }), error => {
+    assert.ok(error instanceof BrowserValidationError)
+    assert.ok(error.issues.some(issue => issue.code === 'NO_MEASUREMENTS'))
+    assert.ok(error.issues.some(issue => issue.code === 'INVALID_GAP'))
+    assert.ok(error.issues.some(issue => issue.code === 'MISSING_COMPARISON'))
+    assert.deepEqual(error.issues.filter(issue => issue.code === 'MISSING_OVERFLOW_SAMPLES').map(issue => issue.path),
+      ['viewportBounds.viewports[0]', 'viewportBounds.viewports[1]'])
+    return true
+  })
 })

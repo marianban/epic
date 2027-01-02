@@ -10,7 +10,7 @@ const suspectedFailureSchema = {
 } as const
 
 const judgmentInstructions =
-  'Explain the outcome and limitations. A pass covers all planned cases. Otherwise give caseResults for each structured case. Include gap only for inconclusive and suspectedFailure only for likely-fail. Check for counter-evidence in selfCheck. A pass requires wouldPassIfBroken=false. For motion use basis motion, temporalComparison and two timed measurements of the same target and property in one probe. Explain separateExecutions when combining fresh pages.'
+  'Explain the outcome and limitations. A pass covers all planned cases. Otherwise give caseResults for each structured case. Include gap only for inconclusive and suspectedFailure only for likely-fail. Check for counter-evidence in selfCheck. A pass requires wouldPassIfBroken=false. For motion use basis motion, temporalComparison and two timed measurements of the same target and property in one probe. Explain separateExecutions when combining fresh pages. On rejection, address every issue in the returned list before resubmitting.'
 
 export const conclusionTools = [false, true].map((explicit) => ({
   name: explicit ? 'browser_conclude_explicit' : 'browser_conclude',

@@ -1473,6 +1473,17 @@ test('real browser: smoke misses interaction defect, acceptance repairs it, and 
         }],
       } as never, operation.signal, undefined, ctx)
       const probe = result.details as BrowserProbe
+      await assert.rejects(conclude.execute('invalid', {
+        obligationId: 'counter', outcome: 'pass', explanation: '', limitations: [],
+        selfCheck: { alternativeExplanation: '', counterEvidence: '', reasoning: '', wouldPassIfBroken: true },
+      } as never, operation.signal, undefined, ctx), error => {
+        assert.ok(error instanceof Error)
+        const rejected = JSON.parse(error.message) as { accepted: boolean; issues: { code: string }[] }
+        assert.equal(rejected.accepted, false)
+        assert.deepEqual(rejected.issues.map(issue => issue.code),
+          ['MISSING_EXPLANATION', 'INVALID_SELF_CHECK', 'NON_DISCRIMINATING_PROBE'])
+        return true
+      })
       const conclusion = await conclude.execute('automatic', {
         obligationId: 'counter', outcome: 'pass',
         explanation: 'Click increments count to 1 on a fresh page.', limitations: [],

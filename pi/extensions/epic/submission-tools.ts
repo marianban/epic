@@ -59,7 +59,7 @@ export function registerSubmissionTool<T>(
           type: 'custom_message',
           customType: 'epic-submission-reminder',
           display: false,
-          content: `No submission was accepted. Call ${contract.toolName} alone now with the complete result of your work. Use the existing evidence and correct any validation errors. Do not repeat completed work or invent results. Assistant text cannot submit the result.`,
+          content: `No submission was accepted. Call ${contract.toolName} alone now using its tool description. Use the existing evidence and correct any validation errors. Do not repeat completed work or invent results. Assistant text cannot submit the result.`,
         },
       ],
       continue: true,

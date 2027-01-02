@@ -1,3 +1,4 @@
+import type { BrowserValidation } from './browser-validation.ts'
 import type {
   BrowserCaseResult,
   BrowserConclusion,
@@ -153,43 +154,76 @@ export function collectMeasurements(
 export function assembleConclusion(
   judgment: BrowserJudgment,
   obligation: VerificationObligation,
-  probes: BrowserProbe[]
+  probes: BrowserProbe[],
+  issues: BrowserValidation
 ): BrowserConclusion {
+  if (
+    judgment.caseResults !== undefined &&
+    !Array.isArray(judgment.caseResults)
+  ) {
+    issues.add(
+      'INVALID_CASES',
+      'caseResults',
+      'Supply caseResults as an array.'
+    )
+    judgment = { ...judgment, caseResults: [] }
+  }
   if (
     judgment.observations !== undefined ||
     judgment.evidenceIds !== undefined
   ) {
-    if (!judgment.observations || !judgment.evidenceIds || !judgment.basis)
-      throw new Error(
+    if (
+      !Array.isArray(judgment.observations) ||
+      !Array.isArray(judgment.evidenceIds) ||
+      !judgment.basis
+    )
+      issues.add(
+        'INCOMPLETE_CITATIONS',
+        'conclusion',
         'Incompatible browser conclusion: explicit citations require observations, evidenceIds and basis together.'
       )
-    return judgment as BrowserConclusion
+    return {
+      ...judgment,
+      observations: Array.isArray(judgment.observations)
+        ? judgment.observations
+        : [],
+      evidenceIds: Array.isArray(judgment.evidenceIds)
+        ? judgment.evidenceIds
+        : [],
+    } as BrowserConclusion
   }
-  if (judgment.caseResults?.some((c) => c.evidence !== undefined))
-    throw new Error(
-      'Omit case evidence for automatic measurements or supply full explicit citations.'
-    )
+  for (const [index, item] of (judgment.caseResults ?? []).entries()) {
+    if (item?.evidence !== undefined)
+      issues.add(
+        'UNEXPECTED_CITATIONS',
+        `caseResults[${index}].evidence`,
+        'Omit case evidence for automatic measurements or supply full explicit citations.'
+      )
+  }
   const { readings, coverage } = collectMeasurements(obligation, probes)
-  if (
-    coverage.cases.some((c) => c.ambiguous.length) ||
-    coverage.problems.length
-  )
-    throw new Error(
-      'Resolve measurement gaps or use browser_conclude_explicit for ambiguous evidence: ' +
-        JSON.stringify(coverage)
-    )
+  for (const item of coverage.cases)
+    if (item.ambiguous.length)
+      issues.add(
+        'AMBIGUOUS_EVIDENCE',
+        'measurement',
+        `Use browser_conclude_explicit for ambiguous evidence in ${item.caseId ?? obligation.id}: ${item.ambiguous.join(', ')}.`
+      )
+  for (const problem of coverage.problems)
+    issues.add('INVALID_MEASUREMENT', 'measurement', problem)
   if (!readings.length && judgment.outcome !== 'inconclusive')
-    throw new Error(
+    issues.add(
+      'NO_MEASUREMENTS',
+      'measurement',
       'No named measurements for this obligation in this invocation. Declare measurement on observe or playwright steps, or use browser_conclude_explicit for existing unnamed observations or images.'
-    )
-  const spec = obligation.specification
-  if (spec && !judgment.caseResults && judgment.outcome !== 'pass')
-    throw new Error(
-      'Supply caseResults with a judgment for each case when the outcome is not pass.'
     )
   const cases =
     judgment.caseResults ??
-    spec?.cases.map(({ id }) => ({ caseId: id, outcome: judgment.outcome }))
+    (judgment.outcome === 'pass'
+      ? obligation.specification?.cases.map(({ id }) => ({
+          caseId: id,
+          outcome: judgment.outcome,
+        }))
+      : undefined)
   return {
     ...judgment,
     basis: judgment.basis ?? 'observations',
@@ -206,7 +240,7 @@ export function assembleConclusion(
     caseResults: cases?.map((item) => ({
       ...item,
       evidence: readings
-        .filter((r) => r.caseId === item.caseId)
+        .filter((r) => r.caseId === item?.caseId)
         .map(({ property, probeId, evidenceId }) => ({
           key: property,
           probeId,

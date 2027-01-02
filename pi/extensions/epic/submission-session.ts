@@ -14,6 +14,8 @@ export interface SubmissionContract<T> {
   constrainedSampling: false | { type: 'json_schema'; strict: 'prefer' }
   maxSubmissions: number
   validate(value: unknown): T
+  /** Stateful tools can submit data held outside the tool arguments. */
+  diagnosticInput?(args: unknown): unknown
   acknowledgement(value: T): Record<string, unknown>
 }
 export interface SubmissionAttempt {
@@ -51,16 +53,23 @@ export class SubmissionSession<T> {
   get awaitingSubmission() {
     return !this.terminal && !this.pending
   }
+  private rejection(error: unknown, value: unknown) {
+    const args = this.contract.diagnosticInput
+      ? this.contract.diagnosticInput(value)
+      : value
+    const issues = submissionIssues(error, args)
+    const repeat = this.rejected.compare(
+      { args, issues },
+      this.lastRejection,
+      this.submissions.length
+    )
+    return { args, issues, repeat }
+  }
   validate(value: unknown) {
     try {
       return this.contract.validate(value)
     } catch (error) {
-      const errors = submissionIssues(error, value)
-      const repeat = this.rejected.compare(
-        { args: value, issues: errors },
-        this.lastRejection,
-        this.submissions.length
-      )
+      const { issues: errors, repeat } = this.rejection(error, value)
       const remaining =
         this.contract.maxSubmissions - this.submissions.length - 1
       throw new Error(
@@ -130,6 +139,7 @@ export class SubmissionSession<T> {
       return
     }
     let repeat: SubmissionRepeat | undefined
+    let rejectedInput = args
     let errors: PlanValidationIssue[] = []
     if (event.isError === true) {
       try {
@@ -142,13 +152,11 @@ export class SubmissionSession<T> {
           },
         ]
       } catch (error) {
-        errors = submissionIssues(error, args)
-        repeat = this.rejected.compare(
-          { args, issues: errors },
-          this.lastRejection,
-          this.submissions.length
-        )
-        this.rejected.remember(args, this.submissions.length + 1)
+        const rejection = this.rejection(error, args)
+        errors = rejection.issues
+        repeat = rejection.repeat
+        rejectedInput = rejection.args
+        this.rejected.remember(rejectedInput, this.submissions.length + 1)
       }
     } else {
       const value = this.contract.validate(args)
@@ -180,7 +188,9 @@ export class SubmissionSession<T> {
       issues: errors,
       ...(repeat && { repeat }),
     }
-    this.lastRejection = attempt.accepted ? undefined : { args, issues: errors }
+    this.lastRejection = attempt.accepted
+      ? undefined
+      : { args: rejectedInput, issues: errors }
     this.submissions.push(attempt)
     return attempt
   }

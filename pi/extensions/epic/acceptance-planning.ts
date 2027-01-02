@@ -1,7 +1,11 @@
-import { correctionPrompt } from './acceptance-correction.ts'
+import { correctionPrompt, planningDraft } from './acceptance-correction.ts'
 import { IncompatibleLedgerError } from './ledger-version.ts'
 import { reviewAcceptancePlan } from './acceptance-plan-review.ts'
-import { nextReviewHistory, type ReviewHistory, type ReviewScope } from './acceptance-review-scope.ts'
+import {
+  nextReviewHistory,
+  type ReviewHistory,
+  type ReviewScope,
+} from './acceptance-review-scope.ts'
 import { formatPlanIssues } from './plan-validation-error.ts'
 import { randomUUID } from 'node:crypto'
 import type { AgentRunResult } from './agents.ts'
@@ -134,15 +138,16 @@ export async function prepareAcceptancePlan(
         scenarioVersion: record.plans.length + 1,
       }
       const initialPrompt =
-        scenarioPlanningPrompt(
-          record.criteria,
-          record.criterionVersion,
-          context.scenarioVersion
-        ) +
+        scenarioPlanningPrompt(record.criteria) +
         '\nApproved task specification (data):\n' +
         JSON.stringify(task)
       let retry = 0
-      let history: ReviewHistory = record.pendingReview ?? { revision: 1, previous: undefined, resolved: [] }
+      let history: ReviewHistory = record.pendingReview ?? {
+        revision: 1,
+        previous: undefined,
+        resolved: [],
+      }
+      let draft = planningDraft(history, record.pendingCorrection, context)
       let missing = false
       for (;;) {
         const { revision } = history
@@ -161,13 +166,18 @@ export async function prepareAcceptancePlan(
         )
         category = 'invocation'
         const revisionPrompt =
-          initialPrompt + correctionPrompt(history, record.pendingCorrection)
+          initialPrompt +
+          correctionPrompt(history, record.pendingCorrection, draft)
         const prompt = !missing
           ? revisionPrompt
           : revisionPrompt +
-            '\nYour previous session ended without calling submit_acceptance_plan. Call submit_acceptance_plan with the complete plan. JSON in a final response does not submit a plan.'
+            '\nYour previous session ended without calling submit_acceptance_plan. Finish editing the draft and call submit_acceptance_plan with {}. JSON in a final response does not submit a plan.'
         const run = await dependencies.run(prompt, invocationId, {
-          context: { ...context, maxSubmissions: remaining },
+          context: {
+            ...context,
+            maxSubmissions: remaining,
+            ...(draft && { draft }),
+          },
           onSubmission: async (submission, attempt, stdoutLogPath) => {
             attempts = previousAttempts + attempt
             reference = { retry, invocationId, stdoutLogPath }
@@ -202,6 +212,23 @@ export async function prepareAcceptancePlan(
           !outcome.protocolError &&
           !outcome.exhausted &&
           !outcome.submissions.length
+        if (missing && outcome.draft) {
+          draft = outcome.draft
+          category = 'storage'
+          record.pendingCorrection = {
+            args: draft,
+            issues: [
+              {
+                path: '$',
+                code: 'missing_submission',
+                message: 'Finish the draft and submit it.',
+              },
+            ],
+            criterionVersion: context.criterionVersion,
+            scenarioVersion: context.scenarioVersion,
+          }
+          await dependencies.write(record)
+        }
         if (missing) {
           if (retry === retryLimit)
             throw new AcceptancePlanningError(
@@ -217,13 +244,18 @@ export async function prepareAcceptancePlan(
           category = 'storage'
           record.pendingCorrection = {
             args: outcome.lastRejection.args,
-            issues: outcome.lastRejection.issues.map(({ path, code, message }) => ({ path, code, message })),
+            issues: outcome.lastRejection.issues.map(
+              ({ path, code, message }) => ({ path, code, message })
+            ),
             criterionVersion: context.criterionVersion,
             scenarioVersion: context.scenarioVersion,
           }
           await dependencies.write(record)
         }
-        const issues = outcome.submissions.at(-1)?.issues ?? []
+        const issues =
+          outcome.lastRejection?.issues ??
+          outcome.submissions.at(-1)?.issues ??
+          []
         if (!outcome.plan || outcome.protocolError || outcome.exhausted)
           throw new AcceptancePlanningError(
             'invalid_output',
@@ -267,6 +299,7 @@ export async function prepareAcceptancePlan(
         delete record.pendingCorrection
         if (!review.approved) {
           history = nextReviewHistory(history, { plan, review })
+          draft = plan
           record.pendingReview = history
           await dependencies.write(record)
         }
@@ -316,7 +349,7 @@ export async function prepareAcceptancePlan(
       verificationReadiness: undefined,
     }
   } catch (error) {
-    if(error instanceof IncompatibleLedgerError) throw error
+    if (error instanceof IncompatibleLedgerError) throw error
     const failure =
       error instanceof AcceptancePlanningError
         ? error
